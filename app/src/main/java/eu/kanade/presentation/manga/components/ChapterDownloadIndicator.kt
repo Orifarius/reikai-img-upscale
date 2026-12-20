@@ -34,6 +34,7 @@ import mihon.icons.custommaterialsymbols.CustomMaterialSymbols
 import mihon.icons.custommaterialsymbols.rounded.DownloadArrow
 import mihon.icons.custommaterialsymbols.rounded.DownloadCircle
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Autorenew // RK
 import mihon.icons.materialsymbols.rounded.Error
 import mihon.icons.materialsymbols.roundedfilled.CheckCircle
 import tachiyomi.i18n.MR
@@ -55,6 +56,7 @@ fun ChapterDownloadIndicator(
     downloadProgressProvider: () -> Int,
     onClick: (ChapterDownloadAction) -> Unit,
     modifier: Modifier = Modifier,
+    isUpscalingProvider: () -> Boolean = { false }, // RK
 ) {
     when (val downloadState = downloadStateProvider()) {
         Download.State.NOT_DOWNLOADED -> NotDownloadedIndicator(
@@ -67,6 +69,7 @@ fun ChapterDownloadIndicator(
             modifier = modifier,
             downloadState = downloadState,
             downloadProgressProvider = downloadProgressProvider,
+            isUpscalingProvider = isUpscalingProvider, // RK
             onClick = onClick,
         )
         Download.State.DOWNLOADED -> DownloadedIndicator(
@@ -116,6 +119,7 @@ private fun DownloadingIndicator(
     downloadProgressProvider: () -> Int,
     onClick: (ChapterDownloadAction) -> Unit,
     modifier: Modifier = Modifier,
+    isUpscalingProvider: () -> Boolean = { false }, // RK
 ) {
     var isMenuExpanded by remember { mutableStateOf(false) }
     Box(
@@ -129,7 +133,12 @@ private fun DownloadingIndicator(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        val color = MaterialTheme.colorScheme.onSurfaceVariant
+        val isUpscaling = isUpscalingProvider() // RK
+        val color = if (isUpscaling) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
         val trackColor = color.copy(alpha = TRACK_ALPHA)
         val stroke = Stroke(width = with(LocalDensity.current) { IndicatorStrokeWidth.toPx() }, cap = StrokeCap.Round)
         val downloadProgress = downloadProgressProvider()
@@ -180,9 +189,13 @@ private fun DownloadingIndicator(
             )
         }
         Icon(
-            imageVector = CustomMaterialSymbols.Rounded.DownloadArrow,
+            imageVector = if (isUpscaling) {
+                MaterialSymbols.Rounded.Autorenew // RK: distinct icon while NPU upscales the chapter
+            } else {
+                CustomMaterialSymbols.Rounded.DownloadArrow
+            },
             contentDescription = null,
-            modifier = ArrowModifier,
+            modifier = if (isUpscaling) UpscaleIconModifier else ArrowModifier, // RK
             tint = color,
         )
     }
@@ -283,3 +296,5 @@ private val IndicatorModifier = Modifier
     .padding(IndicatorPadding)
 private val ArrowModifier = Modifier
     .size(IndicatorSize)
+private val UpscaleIconModifier = Modifier
+    .size(14.dp) // RK: standard Material Symbol fills ~83% of viewport vs ~40% for DownloadArrow

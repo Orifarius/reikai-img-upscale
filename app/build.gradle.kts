@@ -160,6 +160,11 @@ android {
         }
     }
 
+    androidResources {
+        // RK: LiteRT maps compiled .tflite models directly; keep any optionally staged models uncompressed.
+        noCompress += "tflite"
+    }
+
     packaging {
         jniLibs {
             // RK --> compress native libraries in the APK. Stored uncompressed they are 35 MB of the
@@ -358,6 +363,11 @@ dependencies {
 
     implementation(libs.webgpuviewer)
 
+    // RK --> On-device AI image upscaling via LiteRT (Tensor G5 NPU runtime; models loaded externally)
+    implementation(libs.litert)
+    implementation(libs.litert.npu.google.tensor)
+    // RK <--
+
     // UI libraries
     implementation(libs.material)
     implementation(libs.photoView)
@@ -537,6 +547,23 @@ androidComponents {
             shortcutsFile.set(projectDir.resolve("src/main/shortcuts.xml"))
         }
         resSource.addGeneratedSourceDirectory(replaceShortcutsPlaceholderTask) { it.outputDir }
+
+        // RK --> Optional local-only staging of precompiled Tensor G5 .tflite models via
+        // -PtensorG5ModelsDir=/path/to/dir so Beta SDK binaries stay out of version control.
+        val externalModelsDir = providers.gradleProperty("tensorG5ModelsDir").orNull?.takeIf { it.isNotBlank() }
+        if (externalModelsDir != null) {
+            val assetsSource = variant.sources.assets
+            if (assetsSource != null) {
+                val stageModelsTask = tasks.register<StageUpscaleModelsTask>(
+                    "stage${variantName}UpscaleModels",
+                ) {
+                    sourceDir.set(file(externalModelsDir))
+                    outputDir.set(layout.buildDirectory.dir("generated/upscaleModels/${variant.name}"))
+                }
+                assetsSource.addGeneratedSourceDirectory(stageModelsTask) { it.outputDir }
+            }
+        }
+        // RK <--
     }
 
     onVariants(selector().withFlavor("default" to "standard")) {
@@ -545,3 +572,23 @@ androidComponents {
         it.packaging.resources.excludes.add("META-INF/*.version")
     }
 }
+
+// RK --> Copies locally supplied .tflite models into generated APK assets when -PtensorG5ModelsDir is set.
+abstract class StageUpscaleModelsTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copyModels() {
+        val dst = outputDir.get().asFile.resolve("upscale_models")
+        dst.deleteRecursively()
+        dst.mkdirs()
+        sourceDir.get().asFile.listFiles { f -> f.isFile && f.extension.equals("tflite", ignoreCase = true) }
+            ?.forEach { src -> src.copyTo(dst.resolve(src.name), overwrite = true) }
+    }
+}
+// RK <--

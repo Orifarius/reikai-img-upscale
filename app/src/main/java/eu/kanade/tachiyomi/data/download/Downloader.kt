@@ -67,6 +67,7 @@ import reikai.domain.download.parallelPagesFor // RK
 import reikai.domain.download.parallelSourcesFor // RK
 import reikai.domain.manga.MangaPreferences
 import reikai.domain.source.SourceKey
+import reikai.reader.upscale.ChapterDownloadUpscaler // RK
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withIOContext
@@ -590,6 +591,10 @@ class Downloader(
                 return
             }
 
+            // RK --> Optional post-download NPU upscaling before archiving/renaming
+            ChapterDownloadUpscaler.upscaleDownloadedChapter(context, download, tmpDir, notifier)
+            // RK <--
+
             createComicInfoFile(
                 tmpDir,
                 download.manga,
@@ -787,7 +792,11 @@ class Downloader(
         val downloadedImagesCount = tmpDir.listFiles().orEmpty().count {
             val fileName = it.name.orEmpty()
             when {
-                fileName in listOf(COMIC_INFO_FILE, NOMEDIA_FILE) -> false
+                fileName in listOf(
+                    COMIC_INFO_FILE,
+                    NOMEDIA_FILE,
+                    ChapterDownloadUpscaler.UPSCALED_MARKER_FILE, // RK
+                ) -> false
                 fileName.endsWith(".tmp") -> false
                 // Only count the first split page and not the others
                 fileName.contains("__") && !fileName.endsWith("__001.jpg") -> false

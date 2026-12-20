@@ -30,6 +30,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import mihon.app.di.appGraph
+import reikai.reader.upscale.ImageEnhancer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -143,6 +147,12 @@ fun EntryDetailsContent(
     val context = LocalContext.current.applicationContext
     val web = rememberEntryWebActions(state.webPage, state.details.header.title)
     val navigator = LocalNavigator.current
+    val upscalingChapterIdState = remember(context) {
+        context.appGraph.imageEnhancer.status
+            .map { (it as? ImageEnhancer.Status.BatchRunning)?.chapterId }
+            .distinctUntilChanged()
+    }.collectAsState(initial = null)
+    val upscalingChapterIdProvider: () -> Long? = { upscalingChapterIdState.value }
     val bus = LocalResultEventBus.current
     val shared = nav.withSharedPushes(state, navigator, bus, twoPane = isTabletUi)
     // Saved with the page, so it outlives the process as the page does; the adapter filters by it off Main.
@@ -217,6 +227,7 @@ fun EntryDetailsContent(
         onFixMissing = { fixing = it },
         onForgetUnfinished = { forgetting = true }.takeIf { waitsForRepair },
         shownChapterIds = shownChapterIds,
+        upscalingChapterIdProvider = upscalingChapterIdProvider,
         // A picked volume hides the others' rows, so a selection among them would act out of sight.
         onPickVolume = {
             behavior.volumePicking.pick(state.entryId, it)
@@ -441,6 +452,7 @@ private data class ChapterListExtras(
     val onFixMissing: (MissingVolume) -> Unit,
     // Set while the series waits on an organize no retry resolves, which the user may forget.
     val onForgetUnfinished: (() -> Unit)?,
+    val upscalingChapterIdProvider: () -> Long? = { null },
 )
 
 /** Where the details chrome sits (the scroll actions, the Start/Resume button), and whether the description shows images. */
@@ -608,6 +620,7 @@ private fun LazyListScope.chapterRegion(
         chapterSwipeEndAction,
         nav.perType.onOpenChapter,
         extras.shownChapterIds,
+        extras.upscalingChapterIdProvider,
     )
 }
 
@@ -867,6 +880,7 @@ private fun LazyListScope.entryChapterItems(
     chapterSwipeEndAction: LibraryPreferences.ChapterSwipeAction,
     onOpenChapter: (Long) -> Unit,
     shownChapterIds: () -> List<Long>,
+    upscalingChapterIdProvider: () -> Long?,
 ) {
     // The row lambdas capture these and the typed chapter below, never the whole state, so a row whose
     // own values did not change skips recomposing when another row changes.
@@ -920,6 +934,7 @@ private fun LazyListScope.entryChapterItems(
                     downloadProgressProvider = remember(behavior, chapter.id) {
                         behavior.downloadProgress(chapter.id).asProvider()
                     },
+                    isUpscalingProvider = { upscalingChapterIdProvider() == chapter.id },
                     chapterSwipeStartAction = chapterSwipeStartAction.whereDownloadOffered(offersDownload),
                     chapterSwipeEndAction = chapterSwipeEndAction.whereDownloadOffered(offersDownload),
                     onLongClick = {

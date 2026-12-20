@@ -159,6 +159,75 @@ class DownloadNotifier(
         }
     }
 
+    // RK --> Shows live page/tile progress in the download notification during post-download NPU upscaling
+    suspend fun onUpscaleProgress(
+        download: Download,
+        pageIndex: Int,
+        totalPages: Int,
+        doneTiles: Int,
+        totalTiles: Int,
+        modelTag: String,
+        forceUpdate: Boolean = false,
+    ) = progressLock.withLock {
+        val now = SystemClock.elapsedRealtime()
+        if (!forceUpdate && now - lastProgressNotificationTime < PROGRESS_NOTIFICATION_INTERVAL_MS) return@withLock
+        lastProgressNotificationTime = now
+
+        val hidden = hiddenEntryIds(
+            listOf(download.manga),
+            preferences.hideNotificationContent.get(),
+            preferences.hideAdultNotificationContent.get(),
+            Manga::id,
+            adultChecker::adultIdsAmong,
+        ).isNotEmpty()
+
+        val pageFrac = if (totalTiles > 0) doneTiles.toFloat() / totalTiles.toFloat() else 0f
+        val overallPermille = (((pageIndex + pageFrac) / totalPages.coerceAtLeast(1)) * 1000f)
+            .toInt().coerceIn(0, 1000)
+        val overallPct = overallPermille / 10
+        val progressText = "Upscaling (NPU · $modelTag): ${pageIndex + 1}/$totalPages ($overallPct%)"
+
+        with(progressNotificationBuilder) {
+            if (!isDownloading) {
+                context.cancelNotification(Notifications.ID_DOWNLOAD_CHAPTER_PAUSED)
+                setSmallIcon(android.R.drawable.stat_sys_download)
+                clearActions()
+                setContentIntent(NotificationHandler.openDownloadManagerPendingActivity(context))
+                isDownloading = true
+                addAction(
+                    MaterialSymbolsR.drawable.rounded_filled_pause,
+                    context.stringResource(MR.strings.action_pause),
+                    NotificationReceiver.pauseDownloadsPendingBroadcast(context),
+                )
+                addAction(
+                    MaterialSymbolsR.drawable.rounded_book,
+                    context.stringResource(MR.strings.action_show_manga),
+                    NotificationReceiver.openEntryPendingActivity(context, download.manga.id),
+                )
+            }
+
+            if (hidden) {
+                setContentTitle(progressText)
+                setContentText(null)
+            } else {
+                val title = shownTitle(download.manga).chop(15)
+                val quotedTitle = Pattern.quote(download.manga.title.chop(15))
+                val chapter = download.chapter.name.replaceFirst(
+                    "$quotedTitle[\\s]*[-]*[\\s]*".toRegex(RegexOption.IGNORE_CASE),
+                    "",
+                )
+                setContentTitle("$title - $chapter".chop(30))
+                setContentText(progressText)
+            }
+
+            setProgress(1000, overallPermille, false)
+            setOngoing(true)
+
+            show(Notifications.ID_DOWNLOAD_CHAPTER_PROGRESS)
+        }
+    }
+    // RK <--
+
     /**
      * Show notification when download is paused.
      */

@@ -96,6 +96,11 @@ fun DownloadQueueSnapshot.toCards(contentType: ContentType): List<EntryDownloadC
             } else {
                 null
             },
+            currentChapterProgress = if (active) {
+                queued.firstOrNull { it.status == QueuedChapterStatus.DOWNLOADING }?.pages?.percent ?: 0
+            } else {
+                0
+            },
         )
     }
 

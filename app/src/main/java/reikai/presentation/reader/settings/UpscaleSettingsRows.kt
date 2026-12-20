@@ -1,0 +1,360 @@
+package reikai.presentation.reader.settings
+
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
+import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
+import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import logcat.LogPriority
+import mihon.app.di.appGraph
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Add
+import mihon.icons.materialsymbols.rounded.Delete
+import reikai.reader.upscale.ImageEnhancer
+import tachiyomi.core.common.util.lang.withIOContext
+import tachiyomi.core.common.util.system.logcat
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.CheckboxItem
+import tachiyomi.presentation.core.components.HeadingItem
+import tachiyomi.presentation.core.components.SettingsChipRow
+import tachiyomi.presentation.core.components.SettingsItemsPaddings
+import tachiyomi.presentation.core.components.SliderItem
+import tachiyomi.presentation.core.components.material.padding
+import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.collectAsState
+
+private val maxWidthChoices = listOf(
+    1600 to "1600 px",
+    2000 to "2000 px",
+    2560 to "2560 px",
+    0 to null, // Unlimited
+)
+
+/**
+ * Reader Filters-tab controls for on-device LiteRT Tensor G5 NPU image upscaling.
+ */
+@Composable
+internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel, viewer: Viewer?) {
+    if (viewer !is WebGpuViewer) return
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val preferences = viewModel.preferences
+    val enhancer = remember(context) { context.appGraph.imageEnhancer }
+    val modelStore = enhancer.modelStore
+
+    val enabled by preferences.upscaleEnabled.collectAsState()
+    val onDownloadEnabled by preferences.upscaleOnDownload.collectAsState()
+    val selectedLiveModelId by preferences.upscaleModelId.collectAsState()
+    val selectedDownloadModelId by preferences.upscaleDownloadModelId.collectAsState()
+    val preloadCount by preferences.upscalePreloadCount.collectAsState()
+    val maxInputWidth by preferences.upscaleMaxInputWidth.collectAsState()
+    val status by enhancer.status.collectAsState()
+    val modelRevision by modelStore.revision.collectAsState()
+
+    var probeText by remember { mutableStateOf("") }
+    var installedModels by remember { mutableStateOf(emptyList<reikai.reader.upscale.UpscaleModelSpec>()) }
+    var cacheSizeText by remember { mutableStateOf("0 B") }
+    var cacheRefreshTick by remember { mutableIntStateOf(0) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        probeText = withIOContext { enhancer.probeBackend().summary }
+    }
+
+    LaunchedEffect(modelRevision) {
+        installedModels = withIOContext { modelStore.listInstalledModels().map { it.first } }
+    }
+
+    LaunchedEffect(cacheRefreshTick, status !is ImageEnhancer.Status.Running && status !is ImageEnhancer.Status.BatchRunning) {
+        cacheSizeText = withIOContext { enhancer.cache.readableSize }
+    }
+
+    val pickModels = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            var lastImportedId: String? = null
+            for (uri in uris) {
+                try {
+                    val imported = modelStore.importModel(uri)
+                    lastImportedId = imported.id
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logcat(LogPriority.WARN, e) { "Upscale model import failed" }
+                    errorMessage = e.message ?: e.toString()
+                }
+            }
+            if (lastImportedId != null) {
+                if (installedModels.none { it.id == selectedLiveModelId }) {
+                    preferences.upscaleModelId.set(lastImportedId)
+                }
+                if (installedModels.none { it.id == selectedDownloadModelId }) {
+                    preferences.upscaleDownloadModelId.set(lastImportedId)
+                }
+            }
+        }
+    }
+
+    errorMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { errorMessage = null },
+            confirmButton = {
+                TextButton(onClick = { errorMessage = null }) {
+                    Text(stringResource(MR.strings.action_ok))
+                }
+            },
+            title = { Text(stringResource(MR.strings.upscale_model_invalid)) },
+            text = {
+                SelectionContainer(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = message,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+        )
+    }
+
+    HeadingItem(MR.strings.pref_ai_upscaling)
+
+    val statusSuffix = when (val s = status) {
+        ImageEnhancer.Status.Idle -> ""
+        is ImageEnhancer.Status.Running -> " · Upscaling ${s.doneTiles}/${s.totalTiles} tiles"
+        is ImageEnhancer.Status.BatchRunning -> {
+            val tilePart = if (s.totalTiles > 0) "tile ${s.doneTiles}/${s.totalTiles}" else "preparing…"
+            " · Auto-upscaling ${s.chapterName} (${s.pageIndex + 1}/${s.totalPages}, $tilePart)"
+        }
+        is ImageEnhancer.Status.Done -> " · ${s.summary}"
+        is ImageEnhancer.Status.Skipped -> " · ${s.reason}"
+        is ImageEnhancer.Status.Error -> " · Error: ${s.message}"
+    }
+    if (probeText.isNotEmpty()) {
+        Text(
+            text = "$probeText$statusSuffix",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(
+                horizontal = SettingsItemsPaddings.Horizontal,
+                vertical = 2.dp,
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+
+    CheckboxItem(
+        label = stringResource(MR.strings.pref_ai_upscaling_enable),
+        pref = preferences.upscaleEnabled,
+    )
+
+    if (enabled && installedModels.isNotEmpty()) {
+        UpscaleModelRadioGroup(
+            title = stringResource(MR.strings.pref_ai_upscaling_live_model),
+            models = installedModels,
+            selectedModelId = selectedLiveModelId,
+            onSelect = { preferences.upscaleModelId.set(it) },
+            onDeleteCustom = { spec ->
+                scope.launch { withIOContext { modelStore.deleteModel(spec) } }
+            },
+        )
+    }
+
+    if (enabled) {
+        SliderItem(
+            value = preloadCount.coerceIn(0, 5),
+            valueRange = 0..5,
+            label = stringResource(MR.strings.pref_ai_upscaling_preload),
+            valueString = preloadCount.coerceIn(0, 5).toString(),
+            onChange = { preferences.upscalePreloadCount.set(it) },
+            pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        )
+    }
+
+    CheckboxItem(
+        label = stringResource(MR.strings.pref_ai_upscaling_on_download),
+        pref = preferences.upscaleOnDownload,
+    )
+
+    if (onDownloadEnabled && installedModels.isNotEmpty()) {
+        UpscaleModelRadioGroup(
+            title = stringResource(MR.strings.pref_ai_upscaling_download_model),
+            models = installedModels,
+            selectedModelId = selectedDownloadModelId,
+            onSelect = { preferences.upscaleDownloadModelId.set(it) },
+            onDeleteCustom = { spec ->
+                scope.launch { withIOContext { modelStore.deleteModel(spec) } }
+            },
+        )
+    }
+
+    if (installedModels.isEmpty()) {
+        Text(
+            text = stringResource(MR.strings.pref_ai_upscaling_no_models),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(
+                horizontal = SettingsItemsPaddings.Horizontal,
+                vertical = 4.dp,
+            ),
+        )
+    }
+
+    if (enabled || onDownloadEnabled) {
+        SettingsChipRow(MR.strings.pref_ai_upscaling_max_width) {
+            maxWidthChoices.map { (value, label) ->
+                FilterChip(
+                    selected = maxInputWidth == value,
+                    onClick = { preferences.upscaleMaxInputWidth.set(value) },
+                    label = {
+                        Text(label ?: stringResource(MR.strings.pref_ai_upscaling_unlimited))
+                    },
+                )
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = SettingsItemsPaddings.Horizontal - MaterialTheme.padding.small),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(
+            onClick = {
+                try {
+                    pickModels.launch(arrayOf("*/*"))
+                } catch (e: ActivityNotFoundException) {
+                    errorMessage = e.message ?: e.toString()
+                }
+            },
+        ) {
+            Icon(imageVector = MaterialSymbols.Rounded.Add, contentDescription = null)
+            Text(
+                text = stringResource(MR.strings.action_import_upscale_model),
+                modifier = Modifier.padding(start = MaterialTheme.padding.small),
+            )
+        }
+
+        TextButton(
+            onClick = {
+                scope.launch {
+                    withIOContext {
+                        enhancer.cancelAll(unloadModel = false)
+                        enhancer.cache.clear()
+                    }
+                    cacheRefreshTick++
+                }
+            },
+        ) {
+            Text(stringResource(MR.strings.action_clear_upscale_cache, cacheSizeText))
+        }
+    }
+}
+
+@Composable
+private fun UpscaleModelRadioGroup(
+    title: String,
+    models: List<reikai.reader.upscale.UpscaleModelSpec>,
+    selectedModelId: String,
+    onSelect: (String) -> Unit,
+    onDeleteCustom: (reikai.reader.upscale.UpscaleModelSpec) -> Unit,
+) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(
+            start = SettingsItemsPaddings.Horizontal,
+            end = SettingsItemsPaddings.Horizontal,
+            top = 6.dp,
+            bottom = 2.dp,
+        ),
+    )
+    val activeId = models.firstOrNull { it.id == selectedModelId }?.id ?: models.first().id
+    models.forEach { spec ->
+        val selected = spec.id == activeId
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onSelect(spec.id) }
+                .padding(
+                    start = SettingsItemsPaddings.Horizontal - 12.dp,
+                    end = MaterialTheme.padding.small,
+                    top = 3.dp,
+                    bottom = 3.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(
+                selected = selected,
+                onClick = { onSelect(spec.id) },
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 4.dp),
+            ) {
+                Text(
+                    text = spec.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = spec.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (spec.isCustom) {
+                IconButton(onClick = { onDeleteCustom(spec) }) {
+                    Icon(
+                        imageVector = MaterialSymbols.Rounded.Delete,
+                        contentDescription = stringResource(MR.strings.action_delete),
+                    )
+                }
+            }
+        }
+    }
+}

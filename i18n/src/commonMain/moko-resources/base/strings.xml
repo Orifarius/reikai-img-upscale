@@ -2229,4 +2229,20 @@
     <string name="tag_filter_state_hidden">Hidden</string>
     <string name="action_show_only_tag">Show only this tag</string>
     <string name="action_hide_tag">Hide this tag</string>
+
+    <!-- AI image upscaling -->
+    <string name="pref_ai_upscaling">AI upscaling (NPU)</string>
+    <string name="pref_ai_upscaling_enable">Enable live AI upscaling in reader</string>
+    <string name="pref_ai_upscaling_on_download">Auto-upscale downloaded chapters (NPU)</string>
+    <string name="pref_ai_upscaling_on_download_summary">Upscale chapters on NPU right after download so they open instantly</string>
+    <string name="pref_ai_upscaling_model">Upscaling model</string>
+    <string name="pref_ai_upscaling_live_model">Live upscaling model</string>
+    <string name="pref_ai_upscaling_download_model">Download upscaling model</string>
+    <string name="pref_ai_upscaling_preload">Preload pages ahead</string>
+    <string name="pref_ai_upscaling_max_width">Skip images wider than</string>
+    <string name="pref_ai_upscaling_unlimited">Unlimited</string>
+    <string name="pref_ai_upscaling_no_models">No .tflite models installed. Import Tensor G5 compiled models below.</string>
+    <string name="action_import_upscale_model">Import .tflite model</string>
+    <string name="action_clear_upscale_cache">Clear upscale cache (%1$s)</string>
+    <string name="upscale_model_invalid">Invalid upscaling model</string>
 </resources>

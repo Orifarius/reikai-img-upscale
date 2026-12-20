@@ -167,7 +167,10 @@ fun ReaderSettingsSheet(
                     }
                     ReaderSettingsTab.Filters -> {
                         ReaderFiltersPage(filters = pages.filters)
-                        if (pages is ReaderSettingsPages.Manga) MangaShaderFilters(pages.viewModel, pages.viewer)
+                        if (pages is ReaderSettingsPages.Manga) {
+                            MangaUpscaleSettings(pages.viewModel, pages.viewer)
+                            MangaShaderFilters(pages.viewModel, pages.viewer)
+                        }
                     }
                 }
             }

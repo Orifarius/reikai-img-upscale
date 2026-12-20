@@ -1,0 +1,109 @@
+package reikai.reader.upscale
+
+/**
+ * Tensor I/O element type expected by a compiled LiteRT upscaling model.
+ */
+enum class UpscaleIoType {
+    FLOAT32,
+    INT8,
+}
+
+/**
+ * Specification for an on-device image upscaling model.
+ *
+ * Precompiled NPU binaries are never stored in the repository; [fileName] identifies the
+ * corresponding `.tflite` file inside [UpscaleModelStore].
+ */
+data class UpscaleModelSpec(
+    val id: String,
+    val displayName: String,
+    val shortTag: String,
+    val subtitle: String,
+    val fileName: String,
+    val tileSize: Int = 256,
+    val pad: Int = 8,
+    val scale: Int = 2,
+    val ioType: UpscaleIoType = UpscaleIoType.FLOAT32,
+    val inScale: Float = 1f,
+    val inZeroPoint: Int = 0,
+    val outScale: Float = 1f,
+    val outZeroPoint: Int = 0,
+    val isCustom: Boolean = false,
+) {
+    val stride: Int
+        get() = tileSize - 2 * pad
+}
+
+/**
+ * Curated catalog of verified Tensor G5 AOT-compiled 2x manga/webtoon upscaling models,
+ * benchmarked on Pixel 10 Pro XL across color webtoons and B&W screentone manga.
+ */
+object BuiltInUpscaleModels {
+    /** Ultra-fast default for live reading (~5 ms/tile, ~1.7 s per 900x10417 webtoon strip). */
+    const val DEFAULT_LIVE_ID = "artcnn_c4f32_ds_x2_half"
+
+    /** Flagship quality default for post-download upscaling (~52 ms/tile, FP16 RGB, 0.00 color drift). */
+    const val DEFAULT_DOWNLOAD_ID = "artcnn_r8f64_rgb_x2_half"
+
+    const val DEFAULT_ID = DEFAULT_LIVE_ID
+
+    val ALL: List<UpscaleModelSpec> = listOf(
+        UpscaleModelSpec(
+            id = DEFAULT_LIVE_ID,
+            displayName = "ArtCNN C4F32 DS 2x",
+            shortTag = "C4F32 DS",
+            subtitle = "FP16 · ~5 ms/tile · Best for live reading",
+            fileName = "artcnn-c4f32-ds-x2_g5_half.tflite",
+            tileSize = 256,
+            pad = 8,
+            scale = 2,
+            ioType = UpscaleIoType.FLOAT32,
+        ),
+        UpscaleModelSpec(
+            id = "artcnn_c4f32_dn_x2_half",
+            displayName = "ArtCNN C4F32 DN 2x",
+            shortTag = "C4F32 DN",
+            subtitle = "FP16 · ~5 ms/tile · Softer on manga screentones",
+            fileName = "artcnn-c4f32-dn-x2_g5_half.tflite",
+            tileSize = 256,
+            pad = 8,
+            scale = 2,
+            ioType = UpscaleIoType.FLOAT32,
+        ),
+        UpscaleModelSpec(
+            id = DEFAULT_DOWNLOAD_ID,
+            displayName = "ArtCNN R8F64 RGB 2x",
+            shortTag = "R8F64",
+            subtitle = "FP16 · ~52 ms/tile · Best quality for webtoons & manga",
+            fileName = "artcnn-r8f64-rgb-x2_g5_half.tflite",
+            tileSize = 256,
+            pad = 8,
+            scale = 2,
+            ioType = UpscaleIoType.FLOAT32,
+        ),
+        UpscaleModelSpec(
+            id = "realesrgan_animevideov3_x2_half",
+            displayName = "Real-ESRGAN AnimeVideo v3 2x",
+            shortTag = "ESRGAN",
+            subtitle = "FP16 · ~101 ms/tile · Stronger JPEG smoothing",
+            fileName = "realesrgan-animevideov3-x2_g5_half.tflite",
+            tileSize = 256,
+            pad = 8,
+            scale = 2,
+            ioType = UpscaleIoType.FLOAT32,
+        ),
+    )
+
+    /** Former bundled test models superseded by ArtCNN R8F64 RGB; pruned on APK update. */
+    val RETIRED_FILENAMES: Set<String> = setOf(
+        "realesrgan-animevideov3-x2_g5_int8.tflite",
+        "realcugan-pro-x2-denoise3x_g5_half.tflite",
+        "realcugan-se-x2-no-denoise_g5_half.tflite",
+        "span-nomosuni-x2_g5_half.tflite",
+    )
+
+    fun findById(id: String): UpscaleModelSpec? = ALL.firstOrNull { it.id == id }
+
+    fun findByFileName(fileName: String): UpscaleModelSpec? =
+        ALL.firstOrNull { it.fileName.equals(fileName, ignoreCase = true) }
+}

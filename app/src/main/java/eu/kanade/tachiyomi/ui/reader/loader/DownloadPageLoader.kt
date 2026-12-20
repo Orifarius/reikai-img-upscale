@@ -10,6 +10,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import mihon.core.archive.archiveReader
+import reikai.reader.upscale.ChapterDownloadUpscaler // RK
 import tachiyomi.domain.manga.model.Manga
 
 /**
@@ -40,7 +41,7 @@ internal class DownloadPageLoader(
         return if (chapterPath?.isFile == true) {
             getPagesFromArchive(chapterPath)
         } else {
-            getPagesFromDirectory()
+            getPagesFromDirectory(chapterPath)
         }
     }
 
@@ -54,13 +55,15 @@ internal class DownloadPageLoader(
         return loader.getPages()
     }
 
-    private suspend fun getPagesFromDirectory(): List<ReaderPage> {
+    private suspend fun getPagesFromDirectory(chapterPath: UniFile?): List<ReaderPage> {
+        val preUpscaled = chapterPath?.findFile(ChapterDownloadUpscaler.UPSCALED_MARKER_FILE) != null // RK
         val pages = downloadManager.buildPageList(source, manga, chapter.chapter)
         return pages.map { page ->
             ReaderPage(page.index, page.url, page.imageUrl) {
                 context.contentResolver.openInputStream(page.uri ?: Uri.EMPTY)!!
             }.apply {
                 status = Page.State.Ready
+                isPreUpscaled = preUpscaled // RK
             }
         }
     }

@@ -47,20 +47,34 @@ data class Download(
             _statusFlow.value = status
         }
 
+    // RK --> Post-download NPU upscaling progress (0..100), or null while downloading normally
     @Transient
-    val progressFlow = _pagesFlow
-        .flatMapLatest { pages ->
+    private val _upscaleProgressFlow = MutableStateFlow<Int?>(null)
+
+    var upscaleProgress: Int?
+        get() = _upscaleProgressFlow.value
+        set(value) {
+            _upscaleProgressFlow.value = value?.coerceIn(0, 100)
+        }
+    // RK <--
+
+    @Transient
+    val progressFlow = combine(
+        _pagesFlow.flatMapLatest { pages ->
             if (pages == null) {
                 flowOf(0)
             } else {
                 combine(pages.map(Page::progressFlow)) { it.average().toInt() }
             }
-        }
+        },
+        _upscaleProgressFlow,
+    ) { downloadPct, upscalePct -> upscalePct ?: downloadPct }
         .distinctUntilChanged()
         .debounce(50.milliseconds)
 
     val progress: Int
         get() {
+            upscaleProgress?.let { return it } // RK
             val pages = pages ?: return 0
             return pages.map(Page::progress).average().toInt()
         }

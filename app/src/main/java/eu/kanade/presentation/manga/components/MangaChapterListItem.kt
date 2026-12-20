@@ -59,6 +59,7 @@ fun MangaChapterListItem(
     downloadIndicatorEnabled: Boolean,
     downloadStateProvider: () -> Download.State,
     downloadProgressProvider: () -> Int,
+    isUpscalingProvider: () -> Boolean = { false }, // RK
     chapterSwipeStartAction: LibraryPreferences.ChapterSwipeAction,
     chapterSwipeEndAction: LibraryPreferences.ChapterSwipeAction,
     onLongClick: () -> Unit,
@@ -193,6 +194,7 @@ fun MangaChapterListItem(
                     modifier = Modifier.padding(start = 4.dp),
                     downloadStateProvider = downloadStateProvider,
                     downloadProgressProvider = downloadProgressProvider,
+                    isUpscalingProvider = isUpscalingProvider,
                     onClick = { onDownloadClick?.invoke(it) },
                 )
             }

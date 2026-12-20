@@ -121,3 +121,7 @@
 # RK: tap layouts: upstream's ViewerNavigation.equals compares javaClass, so a layout merged into another
 # reads as no change and the reader's state flow drops the switch.
 -keep,allowshrinking class * extends eu.kanade.tachiyomi.ui.reader.viewer.ViewerNavigation
+
+# RK: LiteRT JNI runtime and Google Tensor NPU dispatch bridge
+-keep class com.google.ai.edge.litert.** { *; }
+-dontwarn com.google.ai.edge.litert.**

@@ -1,16 +1,22 @@
 package eu.kanade.tachiyomi.ui.download
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallExtendedFloatingActionButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.animateFloatingActionButton
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -30,6 +37,7 @@ import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.tachiyomi.ui.more.DownloadQueueState // RK
+import mihon.app.di.appGraph // RK
 import mihon.core.navigation.LocalNavigator
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.FilterList
@@ -41,6 +49,7 @@ import reikai.presentation.download.DownloadQueueSortSheet
 import reikai.presentation.download.EntryDownloadCardList
 import reikai.presentation.download.EntryDownloadQueueViewModel
 import reikai.presentation.download.EntryDownloadSeriesSheet
+import reikai.reader.upscale.ImageEnhancer // RK
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.Pill
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -64,6 +73,8 @@ fun DownloadQueueScreen() {
     }
     val hasQueue = state.cards.isNotEmpty()
     var showSortSheet by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val upscaleStatus by remember(context) { context.appGraph.imageEnhancer.status }.collectAsState()
     // RK <--
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
@@ -161,22 +172,79 @@ fun DownloadQueueScreen() {
         },
     ) { contentPadding ->
         // RK --> one shared card list for every queued series, manga and novels together
-        if (!hasQueue) {
+        val batchStatus = upscaleStatus as? ImageEnhancer.Status.BatchRunning
+        if (!hasQueue && batchStatus == null) {
             EmptyScreen(
                 stringRes = MR.strings.information_no_downloads,
                 modifier = Modifier.padding(contentPadding),
             )
         } else {
-            EntryDownloadCardList(
-                items = state.cards,
-                showTypeBadge = state.showTypeBadge,
-                onReorder = screenModel::reorder,
-                onCancel = screenModel::cancel,
-                onOpen = screenModel::openSeries,
-                contentPadding = contentPadding,
-                // Feed the FAB-collapse-on-scroll connection.
-                modifier = Modifier.nestedScroll(nestedScrollConnection),
-            )
+            Column {
+                if (batchStatus != null) {
+                    val pageFrac = if (batchStatus.totalTiles > 0) {
+                        batchStatus.doneTiles.toFloat() / batchStatus.totalTiles.toFloat()
+                    } else {
+                        0f
+                    }
+                    val overallFrac = ((batchStatus.pageIndex + pageFrac) /
+                        batchStatus.totalPages.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    val pct = (overallFrac * 100f).toInt()
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                top = contentPadding.calculateTopPadding() + 8.dp,
+                                start = 12.dp,
+                                end = 12.dp,
+                                bottom = 4.dp,
+                            ),
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Text(
+                                text = "NPU upscaling (${batchStatus.modelTag}): ${batchStatus.chapterName}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val tileText = if (batchStatus.totalTiles > 0) {
+                                "tile ${batchStatus.doneTiles}/${batchStatus.totalTiles}"
+                            } else {
+                                "preparing…"
+                            }
+                            Text(
+                                text = "Page ${batchStatus.pageIndex + 1}/${batchStatus.totalPages} · " +
+                                    "$tileText ($pct%)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+                            )
+                            LinearProgressIndicator(
+                                progress = { overallFrac },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                if (hasQueue) {
+                    EntryDownloadCardList(
+                        items = state.cards,
+                        showTypeBadge = state.showTypeBadge,
+                        onReorder = screenModel::reorder,
+                        onCancel = screenModel::cancel,
+                        onOpen = screenModel::openSeries,
+                        contentPadding = if (batchStatus != null) {
+                            PaddingValues(bottom = contentPadding.calculateBottomPadding())
+                        } else {
+                            contentPadding
+                        },
+                        // Feed the FAB-collapse-on-scroll connection.
+                        modifier = Modifier.nestedScroll(nestedScrollConnection),
+                    )
+                }
+            }
         }
 
         sheet?.let { opened ->

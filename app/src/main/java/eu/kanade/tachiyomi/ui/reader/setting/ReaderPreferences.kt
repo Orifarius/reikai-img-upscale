@@ -16,6 +16,7 @@ import reikai.domain.reader.ChapterTitleFormat
 import reikai.domain.reader.FLASH_PAGE_INTERVAL_DEFAULT
 import reikai.domain.reader.ReaderProgressSize
 import reikai.domain.reader.VOLUME_KEY_SCROLL_DEFAULT_FRACTION
+import reikai.reader.upscale.BuiltInUpscaleModels
 import reikai.util.floored
 import reikai.util.getStringList
 import tachiyomi.core.common.preference.Preference
@@ -347,6 +348,31 @@ class ReaderPreferences(
         WebGpuShaders::serialize,
         WebGpuShaders::deserialize,
     )
+
+    // RK --> On-device AI image upscaling (LiteRT / Tensor G5 NPU)
+    val upscaleEnabled: Preference<Boolean> = preferenceStore.getBoolean("reikai_upscale_enabled", false)
+
+    /** Automatically upscale downloaded chapter pages on the NPU right after download finishes. */
+    val upscaleOnDownload: Preference<Boolean> = preferenceStore.getBoolean("reikai_upscale_on_download", false)
+
+    /** Model used for live on-the-fly upscaling in the reader. */
+    val upscaleModelId: Preference<String> = preferenceStore.getString(
+        "reikai_upscale_model_id",
+        BuiltInUpscaleModels.DEFAULT_LIVE_ID,
+    )
+
+    /** Model used for automatic post-download chapter upscaling. */
+    val upscaleDownloadModelId: Preference<String> = preferenceStore.getString(
+        "reikai_upscale_download_model_id",
+        BuiltInUpscaleModels.DEFAULT_DOWNLOAD_ID,
+    )
+
+    /** Number of upcoming pages to pre-upscale on the NPU while reading. */
+    val upscalePreloadCount: Preference<Int> = preferenceStore.getInt("reikai_upscale_preload_count", 2)
+
+    /** Skip upscaling images whose width is already at or above this pixel threshold (0 = unlimited). */
+    val upscaleMaxInputWidth: Preference<Int> = preferenceStore.getInt("reikai_upscale_max_input_width", 2000)
+    // RK <--
 
     // endregion
 
