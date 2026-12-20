@@ -142,6 +142,11 @@ class ImageEnhancer(
     private val backend: UpscaleBackend = LiteRtTensorG5Backend()
     private val queue = PriorityBlockingQueue<QueuedJob>()
     private val seqGen = AtomicLong(0L)
+
+    /**
+     * Guards the queue's bookkeeping. Never call a [Listener] while holding it: the reader's listener
+     * takes the page lock, and the reader cancels jobs, which takes this one, while holding that.
+     */
     private val lock = Any()
     private val pendingByKey = HashMap<String, QueuedJob>()
     private val activeBatchChapters = LinkedHashSet<Long>()
@@ -344,18 +349,18 @@ class ImageEnhancer(
     }
 
     fun cancelAll(unloadModel: Boolean = false) {
-        synchronized(lock) {
-            queue.forEach {
-                it.cancelled.set(true)
-                it.listener.onSkippedOrFailed("Cancelled")
-            }
+        val dropped = synchronized(lock) {
+            val queued = queue.toList()
+            queued.forEach { it.cancelled.set(true) }
             queue.clear()
             pendingByKey.clear()
             activeJob?.cancelled?.set(true)
             if (unloadModel) {
                 unloadRequested = true
             }
+            queued
         }
+        dropped.forEach { it.listener.onSkippedOrFailed("Cancelled") }
     }
 
     fun beginBatchChapter(chapterId: Long, chapterName: String, totalPages: Int, modelTag: String) {
@@ -430,16 +435,22 @@ class ImageEnhancer(
                 continue
             }
 
-            synchronized(lock) {
+            val wanted = !job.cancelled.get() && job.listener.isStillWanted()
+            val accepted = synchronized(lock) {
                 if (pendingByKey[job.key] === job) {
                     pendingByKey.remove(job.key)
                 }
-                if (job.cancelled.get() || !job.listener.isStillWanted()) {
-                    job.listener.onSkippedOrFailed("Cancelled")
-                    continue
+                // Asked again: a cancel may have landed since.
+                (wanted && !job.cancelled.get()).also { run ->
+                    if (run) {
+                        activeJob = job
+                        unloadRequested = false
+                    }
                 }
-                activeJob = job
-                unloadRequested = false
+            }
+            if (!accepted) {
+                job.listener.onSkippedOrFailed("Cancelled")
+                continue
             }
 
             var finishedNormally = false
@@ -461,27 +472,28 @@ class ImageEnhancer(
                 job.listener.onSkippedOrFailed(t.message ?: t.javaClass.simpleName)
                 finishedNormally = true
             } finally {
+                val retry = !finishedNormally && job.preempted.get() && job.batch != null &&
+                    job.listener.isStillWanted()
                 synchronized(lock) {
                     if (activeJob === job) {
                         activeJob = null
                     }
-                    if (!finishedNormally) {
-                        if (job.preempted.get() && job.batch != null && job.listener.isStillWanted()) {
-                            val retryJob = QueuedJob(
-                                key = job.key,
-                                label = job.label,
-                                priority = job.priority,
-                                sequence = job.sequence,
-                                streamProvider = job.streamProvider,
-                                listener = job.listener,
-                                batch = job.batch,
-                            )
-                            pendingByKey[retryJob.key] = retryJob
-                            queue.offer(retryJob)
-                        } else {
-                            job.listener.onSkippedOrFailed("Cancelled")
-                        }
+                    if (retry) {
+                        val retryJob = QueuedJob(
+                            key = job.key,
+                            label = job.label,
+                            priority = job.priority,
+                            sequence = job.sequence,
+                            streamProvider = job.streamProvider,
+                            listener = job.listener,
+                            batch = job.batch,
+                        )
+                        pendingByKey[retryJob.key] = retryJob
+                        queue.offer(retryJob)
                     }
+                }
+                if (!finishedNormally && !retry) {
+                    job.listener.onSkippedOrFailed("Cancelled")
                 }
                 if (unloadRequested && queue.isEmpty()) {
                     runCatching { backend.unloadModel() }

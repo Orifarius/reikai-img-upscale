@@ -94,7 +94,7 @@ jobs:
       - name: Run unit tests
         run: |
           ./gradlew :app:testDebugUnitTest \
-            --tests "reikai.reader.upscale.UpscaleCoreTest" \
+            --tests "reikai.reader.upscale.*" \
             --tests "eu.kanade.tachiyomi.data.download.DownloaderSourceJobTest" \
             --tests "reikai.presentation.download.DownloadQueueKernelTest"
 
