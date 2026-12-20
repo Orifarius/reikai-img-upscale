@@ -40,6 +40,7 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import logcat.LogPriority
 import mihon.app.di.appGraph
@@ -70,7 +71,8 @@ private val maxWidthChoices = listOf(
  * Reader Filters-tab controls for on-device LiteRT Tensor G5 NPU image upscaling.
  */
 @Composable
-internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel, viewer: Viewer?) {
+internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel, viewerFlow: StateFlow<Viewer?>) {
+    val viewer by viewerFlow.collectAsState()
     if (viewer !is WebGpuViewer) return
 
     val context = LocalContext.current
