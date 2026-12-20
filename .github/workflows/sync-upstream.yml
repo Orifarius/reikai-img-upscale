@@ -16,79 +16,38 @@ permissions:
 
 jobs:
   sync:
-    name: Merge latest upstream nightly branch
+    name: Merge the newest official nightly
     runs-on: ubuntu-26.04
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
-      upstream_branch: ${{ steps.merge.outputs.upstream_branch }}
     steps:
       - name: Checkout fork nightly branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: nightly
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          # Optional. The built-in token cannot push a merge that changes .github/workflows; a deploy
+          # key with write access can. Unset, the checkout and the push use the built-in token.
+          ssh-key: ${{ secrets.SYNC_DEPLOY_KEY }}
 
-      - name: Fetch upstream Reikai and merge newest release branch
+      - name: Mirror upstream main
+        run: |
+          git fetch --no-tags https://github.com/unseensnick/Reikai.git main
+          git push origin FETCH_HEAD:refs/heads/main \
+            || echo "::warning::Could not mirror upstream main; the nightly sync does not need it"
+
+      - name: Merge the newest official nightly
         id: merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREVIEW_REPO: unseensnick/Reikai-preview
+          UPSTREAM_URL: https://github.com/unseensnick/Reikai.git
+          FORK_REPO: ${{ github.repository }}
+          BRANCH: nightly
         run: |
-          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git remote add upstream https://github.com/unseensnick/Reikai.git
-          git fetch upstream \
-            '+refs/heads/main:refs/remotes/upstream/main' \
-            '+refs/heads/feat/*:refs/remotes/upstream/feat/*' \
-            '+refs/heads/release/*:refs/remotes/upstream/release/*'
-
-          # Keep fork's main mirrored to upstream/main when fast-forwardable
-          git push origin refs/remotes/upstream/main:refs/heads/main || true
-
-          # Pick the most recently updated upstream release/feature branch (same branch official Nightly builds from)
-          UPSTREAM_REF=$(git for-each-ref --sort=-committerdate --format='%(refname:short)' \
-            refs/remotes/upstream/main \
-            refs/remotes/upstream/feat \
-            refs/remotes/upstream/release | head -n 1)
-
-          if [ -z "$UPSTREAM_REF" ]; then
-            echo "Could not resolve an upstream branch."
-            exit 1
-          fi
-
-          UPSTREAM_BRANCH="${UPSTREAM_REF#upstream/}"
-          echo "Latest upstream nightly branch: $UPSTREAM_BRANCH ($(git rev-parse --short "$UPSTREAM_REF"))"
-          echo "upstream_branch=$UPSTREAM_BRANCH" >> "$GITHUB_OUTPUT"
-
-          if git merge-base --is-ancestor "$UPSTREAM_REF" HEAD; then
-            echo "Already up to date with $UPSTREAM_REF."
-            echo "merged=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if git merge --no-edit -m "chore(sync): merge upstream $UPSTREAM_BRANCH" "$UPSTREAM_REF"; then
-            git push origin HEAD:nightly
-            echo "Merged $UPSTREAM_REF cleanly and pushed to nightly."
-            echo "merged=true" >> "$GITHUB_OUTPUT"
-          else
-            CONFLICTS=$(git diff --name-only --diff-filter=U | sed 's/^/- `/;s/$/`/')
-            git merge --abort || true
-            echo "merged=false" >> "$GITHUB_OUTPUT"
-
-            TITLE="Upstream sync conflict with ${UPSTREAM_BRANCH}"
-            EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "$TITLE in:title" --json number --jq '.[0].number // ""')
-            BODY=$(printf 'Automatic merge of `unseensnick/Reikai` branch `%s` (`%s`) hit conflicts in:\n\n%s\n\nRun `git fetch upstream && git merge upstream/%s` locally on `nightly` to resolve.' \
-              "$UPSTREAM_BRANCH" "$(git rev-parse --short "$UPSTREAM_REF")" "$CONFLICTS" "$UPSTREAM_BRANCH")
-
-            if [ -n "$EXISTING" ]; then
-              echo "Conflict issue #$EXISTING already open; skipping duplicate."
-            else
-              gh issue create --repo "${{ github.repository }}" --title "$TITLE" --body "$BODY"
-            fi
-            exit 1
-          fi
+          bash scripts/ci/sync-upstream.sh
 
   nightly:
     name: Build & publish synced nightly
