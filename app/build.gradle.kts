@@ -122,7 +122,7 @@ android {
         create("nightly") {
             initWith(release)
 
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = ".upscale"
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }

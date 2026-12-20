@@ -1,0 +1,214 @@
+name: Build & publish fork nightly
+
+on:
+  push:
+    branches:
+      - nightly
+    paths:
+      - "**/src/**"
+      - "**.kts"
+      - "**.pro"
+      - "gradle/**"
+      - "gradle.properties"
+      - "gradlew"
+      - "gradlew.bat"
+  workflow_call:
+    inputs:
+      dry-run:
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Create a draft (test) nightly release instead of publishing"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: fork-nightly
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: Check if a new nightly is needed
+    runs-on: ubuntu-26.04
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+      commit_count: ${{ steps.check.outputs.commit_count }}
+      commit_sha: ${{ steps.check.outputs.commit_sha }}
+      prev_tag: ${{ steps.check.outputs.prev_tag }}
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: nightly
+          fetch-depth: 0
+
+      - name: Compare commit count against latest release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          COUNT=$(git rev-list --count HEAD)
+          SHA=$(git rev-parse HEAD)
+          echo "commit_count=$COUNT" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$SHA" >> "$GITHUB_OUTPUT"
+
+          PREV_TAG=$(gh release list --repo "${{ github.repository }}" --exclude-drafts --json tagName --limit 20 \
+            | jq -r '[.[] | select(.tagName | test("^r[0-9]+$"))] | sort_by(.tagName | ltrimstr("r") | tonumber) | last | .tagName // ""')
+          echo "prev_tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$PREV_TAG" ]; then
+            PREV_NUM="${PREV_TAG#r}"
+            if [ "$COUNT" -le "$PREV_NUM" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+              echo "Already published $PREV_TAG (HEAD count=$COUNT); skipping."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Upscale & download unit tests
+    runs-on: ubuntu-26.04
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.commit_sha }}
+          fetch-depth: 0
+
+      - name: Set up the build
+        uses: ./.github/actions/setup-build
+        with:
+          cache-read-only: false
+
+      - name: Run unit tests
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --tests "reikai.reader.upscale.UpscaleCoreTest" \
+            --tests "eu.kanade.tachiyomi.data.download.DownloaderSourceJobTest" \
+            --tests "reikai.presentation.download.DownloadQueueKernelTest"
+
+  build:
+    name: Build signed nightly APK
+    runs-on: ubuntu-26.04
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.commit_sha }}
+          fetch-depth: 0
+
+      - name: Set up the build
+        uses: ./.github/actions/setup-build
+        with:
+          cache-read-only: false
+
+      - name: Decode the signing keystore
+        run: echo "$SIGNING_KEY" | base64 -d > "${{ runner.temp }}/reikai.keystore"
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+
+      - name: Build signed nightly APKs
+        run: ./gradlew :app:assembleNightly -Pdist=github -Pinclude-telemetry=false -Ppreview-docs
+        env:
+          REIKAI_GITHUB_RELEASE: "true"
+          storeFile: ${{ runner.temp }}/reikai.keystore
+          storePassword: ${{ secrets.KEY_STORE_PASSWORD }}
+          keyAlias: ${{ secrets.ALIAS }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Upload R8 mapping
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mapping-nightly-${{ needs.check.outputs.commit_sha }}
+          path: app/build/outputs/mapping/nightly
+          retention-days: 7
+
+      - name: Hand APKs to publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apks-nightly-${{ needs.check.outputs.commit_sha }}
+          path: app/build/outputs/apk/nightly/*.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish fork nightly release
+    runs-on: ubuntu-26.04
+    needs: [check, test, build]
+    if: needs.check.outputs.skip != 'true'
+    steps:
+      - name: Clone repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.commit_sha }}
+          fetch-depth: 0
+
+      - name: Fetch APKs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apks-nightly-${{ needs.check.outputs.commit_sha }}
+          path: app/build/outputs/apk/nightly
+
+      - name: Rename APKs and build release notes
+        id: notes
+        run: |
+          set -euo pipefail
+          TAG="r${{ needs.check.outputs.commit_count }}"
+          bash scripts/ci/package-apks.sh nightly "$TAG"
+
+          PREV="${{ needs.check.outputs.prev_tag }}"
+          {
+            echo "### Changes"
+            if [ -n "$PREV" ] && git rev-parse --verify "refs/tags/$PREV" >/dev/null 2>&1; then
+              LOG=$(git log --no-merges --pretty=format:"- %s (\`%h\`)" "${PREV}..HEAD" | head -n 40)
+            else
+              LOG=$(git log --no-merges --pretty=format:"- %s (\`%h\`)" -n 15 HEAD)
+            fi
+            if [ -n "$LOG" ]; then
+              echo "$LOG"
+            else
+              echo "- Synced with upstream Reikai nightly (\`$(git rev-parse --short HEAD)\`)"
+            fi
+            echo ""
+            echo "<!-->"
+            echo ""
+            echo "> Install \`reikai-arm64-v8a-${TAG}.apk\` on Pixel / ARM64 devices, or \`reikai-${TAG}.apk\` (universal)."
+            echo "> Compiled \`.tflite\` NPU models are not bundled in public GitHub builds; import them once via Reader Filters → **Import .tflite model** (they persist across all future nightly updates)."
+          } > release_body.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          tag_name: r${{ needs.check.outputs.commit_count }}
+          target_commitish: ${{ needs.check.outputs.commit_sha }}
+          name: Reikai Upscale Nightly r${{ needs.check.outputs.commit_count }}
+          body_path: release_body.md
+          files: |
+            reikai-r${{ needs.check.outputs.commit_count }}.apk
+            reikai-arm64-v8a-r${{ needs.check.outputs.commit_count }}.apk
+            reikai-armeabi-v7a-r${{ needs.check.outputs.commit_count }}.apk
+            reikai-x86-r${{ needs.check.outputs.commit_count }}.apk
+            reikai-x86_64-r${{ needs.check.outputs.commit_count }}.apk
+          draft: ${{ inputs.dry-run == true }}
+          prerelease: false
+
+      - name: Prune old nightlies (keep latest 10)
+        if: ${{ inputs.dry-run != true }}
+        env:
+          PREVIEW_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEEP: "10"
+        run: bash scripts/ci/prune-nightlies.sh

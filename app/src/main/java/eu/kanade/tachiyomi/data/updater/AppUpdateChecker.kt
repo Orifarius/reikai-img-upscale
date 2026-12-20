@@ -37,15 +37,9 @@ class AppUpdateChecker(
     }
 }
 
-// RK --> Reikai release repos: nightly builds check the -preview release bucket, stable checks the main
-//        repo. The bucket keeps its repo name: renaming it on GitHub would strand every installed
-//        build that already polls the old one.
+// RK --> Fork release repo: nightly and release builds check Orifarius/reikai-img-upscale.
 val GITHUB_REPO: String by lazy {
-    if (isNightlyBuildType) {
-        "unseensnick/Reikai-preview"
-    } else {
-        "unseensnick/Reikai"
-    }
+    "Orifarius/reikai-img-upscale"
 }
 // RK <--
 
