@@ -151,6 +151,13 @@ class LiteRtTensorG5Backend : UpscaleBackend {
         var bandStartOutY = 0
         var pendingUnpack: Future<*>? = null
 
+        // One unpack in flight while the NPU runs the next tile: waiting for it first keeps a fast model from
+        // piling up a tile's output array per tile, and lets an unpack's failure surface rather than vanish.
+        fun handOff(unpack: () -> Unit) {
+            pendingUnpack?.get()
+            pendingUnpack = unpackExecutor.submit(Runnable { unpack() })
+        }
+
         try {
             for (ty in 0 until tilesY) {
                 if (isCancelled()) return false
@@ -182,7 +189,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
                         val r = ((flatColor ushr 16) and 0xFF).toByte()
                         val g = ((flatColor ushr 8) and 0xFF).toByte()
                         val b = (flatColor and 0xFF).toByte()
-                        pendingUnpack = unpackExecutor.submit {
+                        handOff {
                             for (oy in 0 until copyH) {
                                 var bytePos = ((outYStart + oy) * outW + outXStart) * 4
                                 for (ox in 0 until copyW) {
@@ -203,7 +210,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
 
                     if (isInt8) {
                         val outRaw = outBuf.readInt8()
-                        pendingUnpack = unpackExecutor.submit {
+                        handOff {
                             for (oy in 0 until copyH) {
                                 val srcRowOff = (oy + padScaled) * outTile + padScaled
                                 var bytePos = ((outYStart + oy) * outW + outXStart) * 4
@@ -224,7 +231,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
                         }
                     } else {
                         val outRaw = outBuf.readFloat()
-                        pendingUnpack = unpackExecutor.submit {
+                        handOff {
                             for (oy in 0 until copyH) {
                                 val srcRowOff = (oy + padScaled) * outTile + padScaled
                                 var bytePos = ((outYStart + oy) * outW + outXStart) * 4
@@ -298,6 +305,13 @@ class LiteRtTensorG5Backend : UpscaleBackend {
         var doneTiles = 0
         var pendingUnpack: Future<*>? = null
 
+        // One unpack in flight while the NPU runs the next tile: waiting for it first keeps a fast model from
+        // piling up a tile's output array per tile, and lets an unpack's failure surface rather than vanish.
+        fun handOff(unpack: () -> Unit) {
+            pendingUnpack?.get()
+            pendingUnpack = unpackExecutor.submit(Runnable { unpack() })
+        }
+
         try {
             for (ty in 0 until tilesY) {
                 if (isCancelled()) return false
@@ -326,7 +340,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
                     val flatColor = detectFlatTileColor(bandBuf, width, srcBandY0, srcBandH, cropX, cropY, tile)
                     if (flatColor != NO_FLAT_COLOR) {
                         val argb = (0xFF shl 24) or (flatColor and 0x00FFFFFF)
-                        pendingUnpack = unpackExecutor.submit {
+                        handOff {
                             argbScratch.fill(argb, 0, copyW * copyH)
                             outBitmap.setPixels(argbScratch, 0, copyW, outXStart, outYStart, copyW, copyH)
                         }
@@ -340,7 +354,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
 
                     if (isInt8) {
                         val outRaw = outBuf.readInt8()
-                        pendingUnpack = unpackExecutor.submit {
+                        handOff {
                             var dst = 0
                             for (oy in 0 until copyH) {
                                 val srcRowOff = (oy + padScaled) * outTile + padScaled
@@ -359,7 +373,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
                         }
                     } else {
                         val outRaw = outBuf.readFloat()
-                        pendingUnpack = unpackExecutor.submit {
+                        handOff {
                             var dst = 0
                             for (oy in 0 until copyH) {
                                 val srcRowOff = (oy + padScaled) * outTile + padScaled
