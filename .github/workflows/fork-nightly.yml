@@ -75,7 +75,7 @@ jobs:
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
   test:
-    name: Upscale & download unit tests
+    name: Unit tests of the fork and the screens it hooks into
     runs-on: ubuntu-26.04
     needs: check
     if: needs.check.outputs.skip != 'true'
@@ -91,12 +91,18 @@ jobs:
         with:
           cache-read-only: false
 
+      # The fork's own tests, and those of every part of Reikai it hooks into: the reader and its settings,
+      # the series details, the downloader and its queue. A hook there can break Reikai's own tests.
       - name: Run unit tests
         run: |
           ./gradlew :app:testDebugUnitTest \
             --tests "reikai.reader.upscale.*" \
-            --tests "eu.kanade.tachiyomi.data.download.DownloaderSourceJobTest" \
-            --tests "reikai.presentation.download.DownloadQueueKernelTest"
+            --tests "reikai.presentation.reader.*" \
+            --tests "eu.kanade.tachiyomi.ui.reader.*" \
+            --tests "reikai.presentation.details.*" \
+            --tests "reikai.presentation.download.*" \
+            --tests "eu.kanade.tachiyomi.data.download.*" \
+            --tests "eu.kanade.presentation.manga.*"
 
   build:
     name: Build signed nightly APK
