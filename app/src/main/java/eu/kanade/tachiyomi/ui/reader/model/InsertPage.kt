@@ -7,5 +7,6 @@ class InsertPage(val parent: ReaderPage) : ReaderPage(parent.index, parent.url, 
     init {
         status = State.Ready
         stream = parent.stream
+        isPreUpscaled = parent.isPreUpscaled // RK: the same file, so upscaled on download as its first half
     }
 }

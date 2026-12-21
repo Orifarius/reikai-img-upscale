@@ -74,6 +74,7 @@ import logcat.LogPriority
 import mihon.app.di.appGraph
 import reikai.presentation.reader.LocalPageColorAdjust
 import reikai.presentation.reader.ReaderRanges
+import reikai.presentation.reader.ReshapedPixels
 import reikai.presentation.reader.TapRetries
 import reikai.presentation.reader.WidePageShape
 import reikai.presentation.reader.cancelPageJobs
@@ -841,6 +842,14 @@ open class WebGpuViewer(
         @Volatile
         internal var isStaticSdr: Boolean = false
 
+        /** The model this page's image would not upscale with (unsupported, over a limit, failed). */
+        @Volatile
+        internal var upscaleSkippedForModel: String? = null
+
+        /** How the decode split or turned the image, which an upscaled image has to be as well. */
+        @Volatile
+        internal var wideShape: WidePageShape = WidePageShape.Whole
+
         internal var upscaleHandle: ImageEnhancer.RequestHandle? = null
 
         internal var progressiveImagePage: ImagePage.ImageSingle? = null
@@ -1173,9 +1182,14 @@ open class WebGpuViewer(
         imageEnhancer.cancelReaderJobs(unloadIfIdle = !enabled)
         val activeModelId = imageEnhancer.resolveSelectedModel()?.first?.id
         val needsFullReload = synchronized(lock) {
-            pageCache.values.filterIsInstance<ViewerReaderPage>().any { p ->
+            pageCache.values.filterIsInstance<ViewerReaderPage>().onEach {
+                // A new limit or model may take what the old one skipped.
+                it.upscaleSkippedForModel = null
+            }.any { p ->
                 val prev = p.upscaledForModel
-                prev != null && (!enabled || prev != activeModelId)
+                // A strip still upscaling shows its top upscaled over a stretched rest, with no job left
+                // to finish it once off. A model change restarts it from the stretched original instead.
+                (prev != null && (!enabled || prev != activeModelId)) || (!enabled && p.progressiveImagePage != null)
             }
         }
         if (needsFullReload) {
@@ -2011,10 +2025,14 @@ open class WebGpuViewer(
                     // RK --> Queue static SDR pages for on-device NPU upscaling after original renders.
                     val staticSdr = !animated && !dec.isHdr && dec.hdrKind == ImageDecoder.HdrKind.NONE
                     page.isStaticSdr = staticSdr
+                    page.wideShape = if (animated) WidePageShape.Whole else shape
                     if (!page.page.isPreUpscaled && staticSdr && readerPreferences.upscaleEnabled.get() && page.upscaledForModel == null) {
-                        val isCurrent = currentPage?.let { pageKey(it) == pageKey(page) } == true
-                        val prio = if (isCurrent) ImageEnhancer.Priority.VISIBLE else ImageEnhancer.Priority.PRELOAD_NEXT
-                        scheduleUpscale(page, prio)
+                        // Through the window, which keeps to the preload count: every page the reader
+                        // decodes ahead is not one to upscale. Off this lock, as the window is decided.
+                        scope.launch {
+                            // The live entry: currentPage may be a stale copy.
+                            currentPage?.let { synchronized(lock) { findInCache(pageKey(it)) } }?.let(::scheduleUpscalingWindow)
+                        }
                     }
                     // RK <--
                 }
@@ -2276,18 +2294,20 @@ open class WebGpuViewer(
         val aheadCount = readerPreferences.upscalePreloadCount.get().coerceIn(0, 5)
         if (aheadCount <= 0) return
 
+        // The next aheadCount pages, upscaled or not. Each step makes the page it reaches, and past the
+        // chapter's end loads the next one, so the walk stays within the count.
         var cursor: ViewerPage? = anchor
-        var queued = 0
-        while (queued < aheadCount) {
+        var ahead = 0
+        while (ahead < aheadCount) {
             cursor = cursor?.next ?: break
             val rp = cursor as? ViewerReaderPage ?: continue
+            ahead++
             if (pageKey(rp) in scheduledKeys) continue
             if (rp.upscaledForModel != activeModelId &&
                 (rp.page.status == Page.State.Ready || (rp.isDecoded && rp.isStaticSdr))
             ) {
                 scheduleUpscale(rp, ImageEnhancer.Priority.PRELOAD_NEXT)
                 scheduledKeys.add(pageKey(rp))
-                queued++
             }
         }
     }
@@ -2295,12 +2315,19 @@ open class WebGpuViewer(
     private fun scheduleUpscale(page: ViewerReaderPage, priority: ImageEnhancer.Priority) {
         if (destroyed || !readerPreferences.upscaleEnabled.get() || page.page.isPreUpscaled || !imageEnhancer.isEnabledAndReady()) return
         val activeModelId = imageEnhancer.resolveSelectedModel()?.first?.id ?: return
-        if (page.upscaledForModel == activeModelId) return
+        if (page.upscaledForModel == activeModelId || page.upscaleSkippedForModel == activeModelId) return
         if (page.page.status != Page.State.Ready) return
+        // Asked already, as urgently: the window asks again on every page turn.
+        val asked = synchronized(lock) { page.upscaleHandle }
+        if (asked != null && asked.isActive && asked.priority.rank <= priority.rank) return
 
         val bgColor = if (general.automaticBackground) null else readerBackgroundColor()
         val label = pageName(page)
         val sourceKey = upscaleSourceKey(page.page)
+
+        /** RGBA [pixels] split or turned as this page's decode did its original, which the upscale has to match. */
+        fun shaped(pixels: ByteBuffer, width: Int, height: Int): ReshapedPixels =
+            reshapePixels(pixels, width, height, bytesPerPixel = 4, shape = page.wideShape)
 
         val handle = imageEnhancer.enqueue(
             sourceKey = sourceKey,
@@ -2318,11 +2345,12 @@ open class WebGpuViewer(
                         file.inputStream().use { input ->
                             ImageDecoder.open(input).use { dec ->
                                 dec.decodeNext().use { frame ->
+                                    val pixels = shaped(frame.image, frame.width, frame.height)
                                     val newImage = runBlocking {
                                         Image(
-                                            frame.image,
-                                            frame.width,
-                                            frame.height,
+                                            pixels.pixels,
+                                            pixels.width,
+                                            pixels.height,
                                             createMipMaps = true,
                                             backgroundColor = bgColor,
                                         )
@@ -2349,7 +2377,8 @@ open class WebGpuViewer(
                     bandOutY1: Int,
                     firstBand: Boolean,
                 ) {
-                    if (!isStillWanted()) return
+                    // A split or turned page waits for the whole image: a band is a strip of the unsplit one.
+                    if (!isStillWanted() || page.wideShape != WidePageShape.Whole) return
                     runCatching {
                         val safeBuf = rgbaBuffer.duplicate().apply { clear() }
                         if (firstBand) {
@@ -2412,11 +2441,12 @@ open class WebGpuViewer(
                             }
                         }
 
+                        val pixels = shaped(safeBuf, outWidth, outHeight)
                         val newImage = runBlocking {
                             Image(
-                                safeBuf,
-                                outWidth,
-                                outHeight,
+                                pixels.pixels,
+                                pixels.width,
+                                pixels.height,
                                 createMipMaps = true,
                                 backgroundColor = bgColor,
                             )
@@ -2434,15 +2464,23 @@ open class WebGpuViewer(
                         logcat(LogPriority.WARN, e) { "Failed to install upscaled image for $label" }
                     }
                 }
+
+                // Not asked again on every page turn, each time decoding the source only to skip it.
+                override fun onSkippedOrFailed(reason: String) {
+                    page.upscaleSkippedForModel = activeModelId
+                }
             },
         )
 
         synchronized(lock) {
+            val previous = page.upscaleHandle
             if (!pageInCache(page)) {
                 handle.cancel()
             } else {
                 page.upscaleHandle = handle
             }
+            // Let go only now: the job this request joined keeps running for it.
+            previous?.takeIf { it !== handle }?.cancel()
         }
     }
 
