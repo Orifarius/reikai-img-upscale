@@ -2,6 +2,7 @@ package reikai.reader.upscale
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -53,6 +54,22 @@ class UpscaleCoreTest {
         assertEquals("p2", queue.poll()?.key)
         assertEquals("p3", queue.poll()?.key)
         assertEquals("dl1", queue.poll()?.key)
+    }
+
+    @Test
+    fun `models imported together each go to the role they are the default of`() {
+        val live = BuiltInUpscaleModels.DEFAULT_LIVE_ID
+        val download = BuiltInUpscaleModels.DEFAULT_DOWNLOAD_ID
+        val both = setOf(live, download)
+        // Fresh install, both defaults imported at once: neither role moves.
+        assertNull(BuiltInUpscaleModels.afterImport(live, live, both, listOf(live, download)))
+        assertNull(BuiltInUpscaleModels.afterImport(download, download, both, listOf(live, download)))
+        // A role whose model is gone takes its own default before anything just imported.
+        assertEquals(live, BuiltInUpscaleModels.afterImport("deleted", live, both + "custom", listOf("custom", download)))
+        // With neither, the first model imported.
+        assertEquals("custom", BuiltInUpscaleModels.afterImport(live, live, setOf("custom", "other"), listOf("custom", "other")))
+        // A model the user picked stays.
+        assertNull(BuiltInUpscaleModels.afterImport("custom", live, both + "custom", listOf(live)))
     }
 
     @Test

@@ -47,6 +47,7 @@ import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Add
 import mihon.icons.materialsymbols.rounded.Delete
+import reikai.reader.upscale.BuiltInUpscaleModels
 import reikai.reader.upscale.ImageEnhancer
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
@@ -111,11 +112,10 @@ internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel
     val pickModels = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            var lastImportedId: String? = null
+            val importedIds = mutableListOf<String>()
             for (uri in uris) {
                 try {
-                    val imported = modelStore.importModel(uri)
-                    lastImportedId = imported.id
+                    importedIds += modelStore.importModel(uri).id
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -123,14 +123,21 @@ internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel
                     errorMessage = e.message ?: e.toString()
                 }
             }
-            if (lastImportedId != null) {
-                if (installedModels.none { it.id == selectedLiveModelId }) {
-                    preferences.upscaleModelId.set(lastImportedId)
-                }
-                if (installedModels.none { it.id == selectedDownloadModelId }) {
-                    preferences.upscaleDownloadModelId.set(lastImportedId)
-                }
-            }
+            if (importedIds.isEmpty()) return@launch
+            // Read afresh: the list on screen lags the imports, and each role needs the models now on disk.
+            val installedIds = withIOContext { modelStore.listInstalledModels().mapTo(HashSet()) { it.first.id } }
+            BuiltInUpscaleModels.afterImport(
+                selected = preferences.upscaleModelId.get(),
+                roleDefault = BuiltInUpscaleModels.DEFAULT_LIVE_ID,
+                installed = installedIds,
+                imported = importedIds,
+            )?.let(preferences.upscaleModelId::set)
+            BuiltInUpscaleModels.afterImport(
+                selected = preferences.upscaleDownloadModelId.get(),
+                roleDefault = BuiltInUpscaleModels.DEFAULT_DOWNLOAD_ID,
+                installed = installedIds,
+                imported = importedIds,
+            )?.let(preferences.upscaleDownloadModelId::set)
         }
     }
 

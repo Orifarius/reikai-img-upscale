@@ -106,4 +106,16 @@ object BuiltInUpscaleModels {
 
     fun findByFileName(fileName: String): UpscaleModelSpec? =
         ALL.firstOrNull { it.fileName.equals(fileName, ignoreCase = true) }
+
+    /**
+     * The model a role ([roleDefault] names it) switches to once [imported] are in, from what [installed] holds
+     * now; null keeps [selected], which is installed. Several imported at once each go to the role they are
+     * the default of, not all to whichever came last.
+     */
+    fun afterImport(selected: String, roleDefault: String, installed: Set<String>, imported: List<String>): String? =
+        when {
+            selected in installed -> null
+            roleDefault in installed -> roleDefault
+            else -> imported.firstOrNull { it in installed }
+        }
 }
