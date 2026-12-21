@@ -750,6 +750,18 @@ class ImageEnhancer(
             }
             return false
         }
+        // A strip cached in slices: put back together, it goes out as a fresh upscale does, without the NPU.
+        cache.getSliced(cacheKey)?.let { sliced ->
+            if (isCancelled()) return false
+            val rgba = cache.readSliced(sliced)
+            if (rgba != null && !isCancelled()) {
+                _status.value = Status.Done("Loaded from cache (${spec.displayName})")
+                job.listener.onComplete(rgba, sliced.width, sliced.height, wasProgressive = false)
+                return true
+            }
+            if (rgba != null) return false
+            logcat(LogPriority.WARN) { "Unreadable cached slices for ${job.label}; upscaling again" }
+        }
 
         val decodeOutcome = decodeSourceBitmap(job.streamProvider)
         val srcBitmap = decodeOutcome.bitmap ?: run {
