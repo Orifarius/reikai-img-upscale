@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import logcat.LogPriority
+import mihon.app.di.AppGraph
+import mihon.core.metro.GraphProvider
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import java.io.InputStream
@@ -923,6 +925,10 @@ class ImageEnhancer(
     }
 
     companion object {
+        /** The app's upscaler, or null where a screen is drawn without the app, as in its own tests. */
+        fun from(context: Context): ImageEnhancer? =
+            ((context.applicationContext as? GraphProvider<*>)?.graph as? AppGraph)?.imageEnhancer
+
         const val TALL_STRIP_THRESHOLD = 2200
         const val PROGRESSIVE_BAND_TILE_ROWS = 6
         const val MAX_LIVE_OUTPUT_PIXELS = 42_000_000L

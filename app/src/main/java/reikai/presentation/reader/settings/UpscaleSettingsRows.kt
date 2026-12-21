@@ -43,7 +43,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import logcat.LogPriority
-import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Add
 import mihon.icons.materialsymbols.rounded.Delete
@@ -79,7 +78,8 @@ internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val preferences = viewModel.preferences
-    val enhancer = remember(context) { context.appGraph.imageEnhancer }
+    // None where the sheet is drawn without the app, as in its own tests: nothing to set up there.
+    val enhancer = remember(context) { ImageEnhancer.from(context) } ?: return
     val modelStore = enhancer.modelStore
 
     val enabled by preferences.upscaleEnabled.collectAsState()

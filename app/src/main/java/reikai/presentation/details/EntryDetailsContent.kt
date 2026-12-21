@@ -31,8 +31,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import mihon.app.di.appGraph
 import reikai.reader.upscale.ImageEnhancer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,9 +148,11 @@ fun EntryDetailsContent(
     val web = rememberEntryWebActions(state.webPage, state.details.header.title)
     val navigator = LocalNavigator.current
     val upscalingChapterIdState = remember(context) {
-        context.appGraph.imageEnhancer.status
-            .map { (it as? ImageEnhancer.Status.BatchRunning)?.chapterId }
-            .distinctUntilChanged()
+        // No upscaler where the screen is drawn without the app, as in its own tests: nothing upscaling.
+        ImageEnhancer.from(context)?.status
+            ?.map { (it as? ImageEnhancer.Status.BatchRunning)?.chapterId }
+            ?.distinctUntilChanged()
+            ?: flowOf(null)
     }.collectAsState(initial = null)
     val upscalingChapterIdProvider: () -> Long? = { upscalingChapterIdState.value }
     val bus = LocalResultEventBus.current
