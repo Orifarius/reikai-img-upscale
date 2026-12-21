@@ -90,7 +90,16 @@ class LiteRtTensorG5Backend : UpscaleBackend {
 
         val currentEnv = env ?: createEnvironment(context).also { env = it }
         val options = CompiledModel.Options(Accelerator.NPU, Accelerator.NONE)
-        val compiled = CompiledModel.create(path, options, currentEnv)
+        val compiled = try {
+            CompiledModel.create(path, options, currentEnv)
+        } catch (e: Exception) {
+            // An AOT model is built for one LiteRT and NPU driver: an app or Android update can leave it behind.
+            throw IllegalStateException(
+                "${spec.shortTag} would not load on the NPU; it may need compiling again for this app " +
+                    "and Android version (${e.message ?: e.javaClass.simpleName})",
+                e,
+            )
+        }
         val inBufs = compiled.createInputBuffers()
         val outBufs = compiled.createOutputBuffers()
 

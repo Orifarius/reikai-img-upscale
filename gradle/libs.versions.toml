@@ -58,6 +58,7 @@ kotlinx-datetime = "0.8.0"
 kotlinx-serialization = "1.13.0"
 ktlint = "1.8.0"
 leakCanary = "2.14"
+# RU: the upscale models are compiled ahead of time for this LiteRT; a bump means compiling them again
 litert = "2.4.2"
 logcat = "0.4"
 markdown = "0.46.0"

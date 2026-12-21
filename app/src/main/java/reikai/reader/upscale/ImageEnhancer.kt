@@ -900,7 +900,22 @@ class ImageEnhancer(
         } else {
             decoded.copy(Bitmap.Config.ARGB_8888, false).also { decoded.recycle() }
         }
+        // The models see RGB only and give back opaque pixels, so a transparent area would come out black.
+        if (argb.hasAlpha() && argb.hasTransparentPixel()) {
+            argb.recycle()
+            return DecodeOutcome(null, "Skipped (transparent image)")
+        }
         return DecodeOutcome(argb)
+    }
+
+    /** Whether any pixel is less than opaque, read a row at a time. */
+    private fun Bitmap.hasTransparentPixel(): Boolean {
+        val row = IntArray(width)
+        for (y in 0 until height) {
+            getPixels(row, 0, width, 0, y, width, 1)
+            if (row.any { (it ushr 24) != 0xFF }) return true
+        }
+        return false
     }
 
     private fun prefillNearest2x(
