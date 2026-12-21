@@ -68,7 +68,7 @@ data class EntryDownloadCardUi(
     val currentChapterId: Long? = null,
     val currentChapterName: String? = null,
     /** Live 0..100 progress of [currentChapterId] so even a 1-chapter series bar moves smoothly. */
-    val currentChapterProgress: Int = 0,
+    val currentChapterProgress: Int = 0, // RU
 ) {
     val cardKey: String get() = "${keyPrefix(contentType)}$seriesId"
 
@@ -212,6 +212,7 @@ private fun ReorderableCollectionItemScope.EntryDownloadCard(
                 EntryDownloadStatusChip(item.status)
             }
             if (item.status != EntryDownloadCardStatus.ERROR) {
+                // RU: the running chapter counts by how far it is
                 val activeFrac = if (item.status == EntryDownloadCardStatus.DOWNLOADING &&
                     item.downloadedChapters < item.totalChapters
                 ) {
@@ -220,7 +221,7 @@ private fun ReorderableCollectionItemScope.EntryDownloadCard(
                     0f
                 }
                 val fraction = if (item.totalChapters > 0) {
-                    ((item.downloadedChapters + activeFrac) / item.totalChapters).coerceIn(0f, 1f)
+                    ((item.downloadedChapters + activeFrac) / item.totalChapters).coerceIn(0f, 1f) // RU
                 } else {
                     0f
                 }

@@ -61,8 +61,7 @@ import reikai.presentation.recents.MangaRecentsAdapter
 import reikai.presentation.recents.NovelRecentsAdapter
 import reikai.presentation.widget.UnifiedUpdatesGlanceWidget
 import reikai.presentation.widget.UnifiedUpdatesWidgetManager
-import reikai.reader.upscale.ImageEnhancer
-import reikai.reader.upscale.UpscaleModelStore
+import reikai.reader.upscale.ImageEnhancer // RU
 import reikai.util.LauncherIconState
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.domain.category.repository.CategoryRepository
@@ -183,6 +182,5 @@ interface ReikaiGraph {
     // App repairs, at each launch, a local file rename or replace a kill cut off between its disk and row steps
     val localFileJournalReplay: LocalFileJournalReplay
 
-    val imageEnhancer: ImageEnhancer
-    val upscaleModelStore: UpscaleModelStore
+    val imageEnhancer: ImageEnhancer // RU: read through ImageEnhancer.from
 }

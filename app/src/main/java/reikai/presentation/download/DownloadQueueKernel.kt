@@ -96,6 +96,7 @@ fun DownloadQueueSnapshot.toCards(contentType: ContentType): List<EntryDownloadC
             } else {
                 null
             },
+            // RU: the running chapter's share, so a series' bar moves within a chapter
             currentChapterProgress = if (active) {
                 queued.firstOrNull { it.status == QueuedChapterStatus.DOWNLOADING }?.pages?.percent ?: 0
             } else {

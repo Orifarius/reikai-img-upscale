@@ -16,7 +16,7 @@ open class ReaderPage(
     @Volatile
     var downloadStream: DownloadStream? = null
 
-    // RK: true when loaded from a downloaded chapter already upscaled by ChapterDownloadUpscaler
+    // RU: true when loaded from a downloaded chapter already upscaled by ChapterDownloadUpscaler
     @Volatile
     var isPreUpscaled: Boolean = false
 }

@@ -2230,7 +2230,7 @@
     <string name="action_show_only_tag">Show only this tag</string>
     <string name="action_hide_tag">Hide this tag</string>
 
-    <!-- AI image upscaling -->
+    <!-- RU: AI image upscaling -->
     <string name="pref_ai_upscaling">AI upscaling (NPU)</string>
     <string name="pref_ai_upscaling_enable">Enable live AI upscaling in reader</string>
     <string name="pref_ai_upscaling_on_download">Auto-upscale downloaded chapters (NPU)</string>

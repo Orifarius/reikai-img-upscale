@@ -68,13 +68,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runBlocking // RU
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import reikai.presentation.reader.LocalPageColorAdjust
 import reikai.presentation.reader.ReaderRanges
-import reikai.presentation.reader.ReshapedPixels
 import reikai.presentation.reader.TapRetries
 import reikai.presentation.reader.WidePageShape
 import reikai.presentation.reader.cancelPageJobs
@@ -91,14 +90,16 @@ import reikai.presentation.reader.reshapePixels
 import reikai.presentation.reader.shouldAutoPreload
 import reikai.presentation.reader.showsTransition
 import reikai.presentation.reader.widePageShape
-import reikai.reader.upscale.ImageEnhancer
+import reikai.reader.upscale.ImageEnhancer // RU
+import reikai.reader.upscale.UpscalePageState // RU
+import reikai.reader.upscale.WebGpuUpscale // RU
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
-import java.io.File
+import java.io.File // RU
 import java.io.FilterInputStream
 import java.lang.ref.WeakReference
-import java.nio.ByteBuffer
+import java.nio.ByteBuffer // RU
 import java.util.TreeSet
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -124,11 +125,9 @@ open class WebGpuViewer(
 
     open val isContinuous: Boolean = false
 
-    val readerPreferences by lazy { activity.appGraph.readerPreferences }
+    // RU: on-device upscaling (WebGpuUpscale), none without the app's graph; UpscaleHost lends it the reader
+    private val npuUpscale by lazy { ImageEnhancer.from(activity)?.let { WebGpuUpscale(UpscaleHost(), it) } }
 
-    // RK --> On-device AI image upscaler (LiteRT / Tensor G5 NPU)
-    private val imageEnhancer by lazy { activity.appGraph.imageEnhancer }
-    // RK <--
     /** Resolved once: render() asks per frame, and createReaderThemeContext builds a Resources. */
     @Volatile
     private var cachedBackgroundColor: Int? = null
@@ -572,9 +571,7 @@ open class WebGpuViewer(
         pageCache.remove(pageKey(toRemove))
         decodeQueue.remove(toRemove)
         toRemove.state = PageState.IDLE
-        // RK -->
-        (toRemove as? ViewerReaderPage)?.cancelUpscale()
-        // RK <--
+        (toRemove as? ViewerReaderPage)?.upscale?.drop() // RU
         // Through the pin: a decode that swapped this page's image leaves its spread unguarded.
         (toRemove as? ViewerReaderPage)?.spreadPage?.let(::cleanupImage)
         cleanupImage(toRemove.imagePage)
@@ -596,7 +593,7 @@ open class WebGpuViewer(
                 cancelPageJobs(key, loadJobs, watchJobs)
                 decodeQueue.remove(stale)
                 stale.state = PageState.IDLE
-                stale.cancelUpscale()
+                stale.upscale.drop() // RU
                 stale.spreadPage?.let(::cleanupImage)
                 cleanupImage(stale.imagePage)
             }
@@ -835,31 +832,7 @@ open class WebGpuViewer(
         @Volatile
         internal var preview: ImagePage? = null
 
-        // RK --> On-device AI upscaling state for this cached page wrapper
-        @Volatile
-        internal var upscaledForModel: String? = null
-
-        @Volatile
-        internal var isStaticSdr: Boolean = false
-
-        /** The model this page's image would not upscale with (unsupported, over a limit, failed). */
-        @Volatile
-        internal var upscaleSkippedForModel: String? = null
-
-        /** How the decode split or turned the image, which an upscaled image has to be as well. */
-        @Volatile
-        internal var wideShape: WidePageShape = WidePageShape.Whole
-
-        internal var upscaleHandle: ImageEnhancer.RequestHandle? = null
-
-        internal var progressiveImagePage: ImagePage.ImageSingle? = null
-
-        internal fun cancelUpscale() {
-            upscaleHandle?.cancel()
-            upscaleHandle = null
-            progressiveImagePage = null
-        }
-        // RK <--
+        internal val upscale = UpscalePageState() // RU
 
         override val isDecoded
             get() = imagePage.let {
@@ -1162,44 +1135,8 @@ open class WebGpuViewer(
             settingsViewModel.simplePaged
         }
         wide.distinctUntilChanged().collectChanges(scope) { old, _ -> if (old != null) onPageSettingsChanged() }
-
-        // React to AI upscaling toggle / model / threshold changes live in the reader.
-        kotlinx.coroutines.flow.combine(
-            readerPreferences.upscaleEnabled.changes(),
-            readerPreferences.upscaleModelId.changes(),
-            readerPreferences.upscalePreloadCount.changes(),
-            readerPreferences.upscaleMaxInputWidth.changes(),
-        ) { enabled, modelId, preload, maxW ->
-            listOf(enabled, modelId, preload, maxW)
-        }.distinctUntilChanged().collectChanges(scope) { old, _ ->
-            if (old != null) onUpscaleConfigChanged()
-        }
         // RK <--
-    }
-
-    private fun onUpscaleConfigChanged() {
-        val enabled = readerPreferences.upscaleEnabled.get()
-        imageEnhancer.cancelReaderJobs(unloadIfIdle = !enabled)
-        val activeModelId = imageEnhancer.resolveSelectedModel()?.first?.id
-        val needsFullReload = synchronized(lock) {
-            pageCache.values.filterIsInstance<ViewerReaderPage>().onEach {
-                // A new limit or model may take what the old one skipped.
-                it.upscaleSkippedForModel = null
-            }.any { p ->
-                val prev = p.upscaledForModel
-                // A strip still upscaling shows its top upscaled over a stretched rest, with no job left
-                // to finish it once off. A model change restarts it from the stretched original instead.
-                (prev != null && (!enabled || prev != activeModelId)) || (!enabled && p.progressiveImagePage != null)
-            }
-        }
-        if (needsFullReload) {
-            onPageSettingsChanged()
-        } else if (enabled) {
-            synchronized(lock) {
-                pageCache.values.filterIsInstance<ViewerReaderPage>().forEach { it.cancelUpscale() }
-            }
-            currentPage?.let { scheduleUpscalingWindow(it) }
-        }
+        npuUpscale?.watchSettings(scope) // RU
     }
 
     /**
@@ -1267,7 +1204,7 @@ open class WebGpuViewer(
             watchJobs.clear()
             pageCache.values.forEach {
                 it.state = PageState.IDLE
-                (it as? ViewerReaderPage)?.cancelUpscale()
+                (it as? ViewerReaderPage)?.upscale?.drop() // RU
                 (it as? ViewerReaderPage)?.spreadPage?.let(::cleanupImage)
                 cleanupImage(it.imagePage)
             }
@@ -1390,9 +1327,7 @@ open class WebGpuViewer(
             pinnedFromPage = null
             pageCache.values.forEach {
                 it.state = PageState.IDLE
-                // RK -->
-                (it as? ViewerReaderPage)?.cancelUpscale()
-                // RK <--
+                (it as? ViewerReaderPage)?.upscale?.drop() // RU
                 (it as? ViewerReaderPage)?.spreadPage?.cleanup()
                 it.imagePage.cleanup()
             }
@@ -1403,10 +1338,7 @@ open class WebGpuViewer(
             chapterPreloadsInFlight.clear()
             lock.notifyAll()
         }
-
-        // RK --> Release reader TPU jobs (without interrupting background download upscaling)
-        imageEnhancer.cancelReaderJobs(unloadIfIdle = true)
-        // RK <--
+        npuUpscale?.release() // RU: the reader's jobs; a download being upscaled carries on
     }
 
     @Composable
@@ -1588,33 +1520,8 @@ open class WebGpuViewer(
             return
         }
 
-        // RK --> Fast path: if an upscaled version is already in disk cache for the active model,
-        // decode it directly on the first pass (zero flicker, zero double decode).
-        if (!page.page.isPreUpscaled && readerPreferences.upscaleEnabled.get() && imageEnhancer.isEnabledAndReady()) {
-            val activeModelId = imageEnhancer.resolveSelectedModel()?.first?.id
-            val cachedUpscaled = activeModelId?.let { imageEnhancer.getCachedFile(upscaleSourceKey(page.page)) }
-            if (cachedUpscaled != null) {
-                val decodedCached = runCatching {
-                    cachedUpscaled.inputStream().use { input ->
-                        synchronized(lock) {
-                            if (!pageInCache(page) || page.isDecoded || page.streaming) {
-                                if (pageInCache(page)) page.state = PageState.IDLE
-                                return
-                            }
-                        }
-                        page.upscaledForModel = activeModelId
-                        buildPage(page, ImageDecoder.open(input), streaming = false) { false }
-                    }
-                    true
-                }.getOrElse { e ->
-                    page.upscaledForModel = null
-                    logcat(LogPriority.WARN, e) { "Cached upscaled decode failed; falling back to original" }
-                    false
-                }
-                if (decodedCached) return
-            }
-        }
-        // RK <--
+        // RU: a page upscaled before opens as its cached upscale, decoded once
+        npuUpscale?.cached(page)?.let { (file, modelId) -> if (decodeUpscaled(page, file, modelId)) return }
 
         val stream = page.page.stream?.invoke() ?: run {
             synchronized(lock) { if (pageInCache(page)) page.state = PageState.IDLE }
@@ -2022,19 +1929,12 @@ open class WebGpuViewer(
                     noteIfLone(page)
                     viewerState.invalidate()
 
-                    // RK --> Queue static SDR pages for on-device NPU upscaling after original renders.
-                    val staticSdr = !animated && !dec.isHdr && dec.hdrKind == ImageDecoder.HdrKind.NONE
-                    page.isStaticSdr = staticSdr
-                    page.wideShape = if (animated) WidePageShape.Whole else shape
-                    if (!page.page.isPreUpscaled && staticSdr && readerPreferences.upscaleEnabled.get() && page.upscaledForModel == null) {
-                        // Through the window, which keeps to the preload count: every page the reader
-                        // decodes ahead is not one to upscale. Off this lock, as the window is decided.
-                        scope.launch {
-                            // The live entry: currentPage may be a stale copy.
-                            currentPage?.let { synchronized(lock) { findInCache(pageKey(it)) } }?.let(::scheduleUpscalingWindow)
-                        }
-                    }
-                    // RK <--
+                    // RU: what upscaling needs of the decode, and another look at its window
+                    npuUpscale?.onDecoded(
+                        page,
+                        staticSdr = !animated && !dec.isHdr && dec.hdrKind == ImageDecoder.HdrKind.NONE,
+                        shape = if (animated) WidePageShape.Whole else shape,
+                    )
                 }
             }
         } finally {
@@ -2252,294 +2152,8 @@ open class WebGpuViewer(
         cachedPage.next?.let { preloadPage(it, prioritize = true) }
         preloadPage(cachedPage, prioritize = true)
 
-        // RK --> Promote visible page and pre-upscale upcoming pages on TPU
-        if (readerPreferences.upscaleEnabled.get()) {
-            scheduleUpscalingWindow(cachedPage)
-        }
-        // RK <--
+        npuUpscale?.scheduleWindow(cachedPage) // RU: the page on screen first, then the preload count's worth
     }
-
-    // RK --> On-device AI upscaling integration (seamless GPU texture swap + progressive webtoon bands)
-    private fun upscaleSourceKey(page: ReaderPage): String {
-        return page.imageUrl?.takeIf { it.isNotEmpty() }
-            ?: "${page.chapter.chapter.id}:${page.index}:${page.url}"
-    }
-
-    private fun scheduleUpscalingWindow(anchor: ViewerPage) {
-        if (destroyed || !readerPreferences.upscaleEnabled.get() || !imageEnhancer.isEnabledAndReady()) return
-        val activeModelId = imageEnhancer.resolveSelectedModel()?.first?.id ?: return
-
-        // Prioritize every page currently visible on screen (covers dual-page spreads and multi-page
-        // continuous webtoon viewports) before preloading upcoming pages.
-        val visiblePages = synchronized(lock) {
-            pageCache.values.filterIsInstance<ViewerReaderPage>()
-                .filter { it.imagePage.isOnScreen && it.isDecoded && it.isStaticSdr && it.upscaledForModel != activeModelId }
-        }
-        val scheduledKeys = HashSet<PageKey>()
-        for (vp in visiblePages) {
-            scheduleUpscale(vp, ImageEnhancer.Priority.VISIBLE)
-            scheduledKeys.add(pageKey(vp))
-        }
-
-        if (anchor is ViewerReaderPage &&
-            pageKey(anchor) !in scheduledKeys &&
-            anchor.upscaledForModel != activeModelId &&
-            anchor.isDecoded &&
-            anchor.isStaticSdr
-        ) {
-            scheduleUpscale(anchor, ImageEnhancer.Priority.VISIBLE)
-            scheduledKeys.add(pageKey(anchor))
-        }
-
-        val aheadCount = readerPreferences.upscalePreloadCount.get().coerceIn(0, 5)
-        if (aheadCount <= 0) return
-
-        // The next aheadCount pages, upscaled or not. Each step makes the page it reaches, and past the
-        // chapter's end loads the next one, so the walk stays within the count.
-        var cursor: ViewerPage? = anchor
-        var ahead = 0
-        while (ahead < aheadCount) {
-            cursor = cursor?.next ?: break
-            val rp = cursor as? ViewerReaderPage ?: continue
-            ahead++
-            if (pageKey(rp) in scheduledKeys) continue
-            if (rp.upscaledForModel != activeModelId &&
-                (rp.page.status == Page.State.Ready || (rp.isDecoded && rp.isStaticSdr))
-            ) {
-                scheduleUpscale(rp, ImageEnhancer.Priority.PRELOAD_NEXT)
-                scheduledKeys.add(pageKey(rp))
-            }
-        }
-    }
-
-    private fun scheduleUpscale(page: ViewerReaderPage, priority: ImageEnhancer.Priority) {
-        if (destroyed || !readerPreferences.upscaleEnabled.get() || page.page.isPreUpscaled || !imageEnhancer.isEnabledAndReady()) return
-        val activeModelId = imageEnhancer.resolveSelectedModel()?.first?.id ?: return
-        if (page.upscaledForModel == activeModelId || page.upscaleSkippedForModel == activeModelId) return
-        if (page.page.status != Page.State.Ready) return
-        // Asked already, as urgently: the window asks again on every page turn.
-        val asked = synchronized(lock) { page.upscaleHandle }
-        if (asked != null && asked.isActive && asked.priority.rank <= priority.rank) return
-
-        val bgColor = if (general.automaticBackground) null else readerBackgroundColor()
-        val label = pageName(page)
-        val sourceKey = upscaleSourceKey(page.page)
-
-        /** RGBA [pixels] split or turned as this page's decode did its original, which the upscale has to match. */
-        fun shaped(pixels: ByteBuffer, width: Int, height: Int): ReshapedPixels =
-            reshapePixels(pixels, width, height, bytesPerPixel = 4, shape = page.wideShape)
-
-        val handle = imageEnhancer.enqueue(
-            sourceKey = sourceKey,
-            label = label,
-            priority = priority,
-            streamProvider = { page.page.stream?.invoke() },
-            listener = object : ImageEnhancer.Listener {
-                override fun isStillWanted(): Boolean {
-                    return !destroyed && readerPreferences.upscaleEnabled.get() && synchronized(lock) { pageInCache(page) }
-                }
-
-                override fun onCachedFileReady(file: File) {
-                    if (!isStillWanted()) return
-                    runCatching {
-                        file.inputStream().use { input ->
-                            ImageDecoder.open(input).use { dec ->
-                                dec.decodeNext().use { frame ->
-                                    val pixels = shaped(frame.image, frame.width, frame.height)
-                                    val newImage = runBlocking {
-                                        Image(
-                                            pixels.pixels,
-                                            pixels.width,
-                                            pixels.height,
-                                            createMipMaps = true,
-                                            backgroundColor = bgColor,
-                                        )
-                                    }
-                                    val installed = swapImageSingleInPlace(page, newImage, highQuality = true)
-                                    if (installed != null) {
-                                        page.upscaledForModel = activeModelId
-                                    } else {
-                                        ImagePage.ImageSingle(newImage).cleanup()
-                                    }
-                                }
-                            }
-                        }
-                    }.onFailure { e ->
-                        logcat(LogPriority.WARN, e) { "Failed to install cached upscaled image for $label" }
-                    }
-                }
-
-                override fun onProgressiveBandReady(
-                    rgbaBuffer: ByteBuffer,
-                    outWidth: Int,
-                    outHeight: Int,
-                    bandOutY0: Int,
-                    bandOutY1: Int,
-                    firstBand: Boolean,
-                ) {
-                    // A split or turned page waits for the whole image: a band is a strip of the unsplit one.
-                    if (!isStillWanted() || page.wideShape != WidePageShape.Whole) return
-                    runCatching {
-                        val safeBuf = rgbaBuffer.duplicate().apply { clear() }
-                        if (firstBand) {
-                            val newImage = runBlocking {
-                                Image(
-                                    safeBuf,
-                                    outWidth,
-                                    outHeight,
-                                    createMipMaps = false,
-                                    backgroundColor = bgColor ?: readerBackgroundColor(),
-                                )
-                            }
-                            val installed = swapImageSingleInPlace(page, newImage, highQuality = false)
-                            if (installed != null) {
-                                synchronized(lock) { page.progressiveImagePage = installed }
-                            } else {
-                                ImagePage.ImageSingle(newImage).cleanup()
-                            }
-                        } else {
-                            val target = synchronized(lock) {
-                                page.progressiveImagePage?.takeIf {
-                                    pageInCache(page) && page.imagePage === it && !it.destroyed
-                                }
-                            } ?: return
-                            val rect = Rect(0, bandOutY0, outWidth, bandOutY1)
-                            runBlocking { target.image?.update(safeBuf, rect) }
-                            target.invalidate()
-                            viewerState.invalidate()
-                        }
-                    }.onFailure { e ->
-                        logcat(LogPriority.WARN, e) { "Progressive band upload failed for $label" }
-                    }
-                }
-
-                override fun onComplete(
-                    rgbaBuffer: ByteBuffer,
-                    outWidth: Int,
-                    outHeight: Int,
-                    wasProgressive: Boolean,
-                ) {
-                    if (!isStillWanted()) return
-                    runCatching {
-                        val safeBuf = rgbaBuffer.duplicate().apply { clear() }
-                        if (wasProgressive) {
-                            val target = synchronized(lock) {
-                                page.progressiveImagePage?.takeIf {
-                                    pageInCache(page) && page.imagePage === it && !it.destroyed
-                                }
-                            }
-                            if (target != null) {
-                                runBlocking { target.image?.createMipMaps(safeBuf) }
-                                synchronized(lock) {
-                                    target.highQuality = true
-                                    page.upscaledForModel = activeModelId
-                                    page.progressiveImagePage = null
-                                }
-                                target.invalidate()
-                                viewerState.invalidate()
-                                return
-                            }
-                        }
-
-                        val pixels = shaped(safeBuf, outWidth, outHeight)
-                        val newImage = runBlocking {
-                            Image(
-                                pixels.pixels,
-                                pixels.width,
-                                pixels.height,
-                                createMipMaps = true,
-                                backgroundColor = bgColor,
-                            )
-                        }
-                        val installed = swapImageSingleInPlace(page, newImage, highQuality = true)
-                        if (installed != null) {
-                            synchronized(lock) {
-                                page.upscaledForModel = activeModelId
-                                page.progressiveImagePage = null
-                            }
-                        } else {
-                            ImagePage.ImageSingle(newImage).cleanup()
-                        }
-                    }.onFailure { e ->
-                        logcat(LogPriority.WARN, e) { "Failed to install upscaled image for $label" }
-                    }
-                }
-
-                // Not asked again on every page turn, each time decoding the source only to skip it.
-                override fun onSkippedOrFailed(reason: String) {
-                    page.upscaleSkippedForModel = activeModelId
-                }
-            },
-        )
-
-        synchronized(lock) {
-            val previous = page.upscaleHandle
-            if (!pageInCache(page)) {
-                handle.cancel()
-            } else {
-                page.upscaleHandle = handle
-            }
-            // Let go only now: the job this request joined keeps running for it.
-            previous?.takeIf { it !== handle }?.cancel()
-        }
-    }
-
-    /**
-     * Replaces [page]'s decoded [ImagePage.ImageSingle] with [newImage] while preserving trim
-     * proportions (zero scroll jump in continuous mode) and user pan/zoom (in paged mode).
-     */
-    private fun swapImageSingleInPlace(
-        page: ViewerReaderPage,
-        newImage: Image,
-        highQuality: Boolean,
-    ): ImagePage.ImageSingle? {
-        return synchronized(lock) {
-            if (destroyed || !pageInCache(page)) return@synchronized null
-            val old = page.imagePage as? ImagePage.ImageSingle ?: return@synchronized null
-            if (old.destroyed || old === page.preview) return@synchronized null
-
-            old.image?.trim?.let { t ->
-                val sx = newImage.width.toFloat() / old.width.toFloat().coerceAtLeast(1f)
-                val sy = newImage.height.toFloat() / old.height.toFloat().coerceAtLeast(1f)
-                newImage.trim = Rect(
-                    (t.left * sx).toInt().coerceIn(0, newImage.width),
-                    (t.top * sy).toInt().coerceIn(0, newImage.height),
-                    (t.right * sx).toInt().coerceIn(0, newImage.width),
-                    (t.bottom * sy).toInt().coerceIn(0, newImage.height),
-                )
-            }
-
-            val replacement = ImagePage.ImageSingle(newImage).apply {
-                this.highQuality = highQuality
-            }
-
-            if (!isContinuous) {
-                if (old.atHome) {
-                    if (!isDualPageMode() && !applyWideZoomIfNeeded(replacement)) {
-                        applyFitModeAnchor(replacement)
-                    }
-                } else {
-                    val ratio = old.width.toFloat() / newImage.width.toFloat().coerceAtLeast(1f)
-                    replacement.parent = viewerState
-                    if (!isDualPageMode() && !applyWideZoomIfNeeded(replacement)) {
-                        applyFitModeAnchor(replacement)
-                    }
-                    replacement.scale = (old.scale * ratio).coerceAtLeast(replacement.minScale)
-                    replacement.x = old.x
-                    replacement.y = old.y
-                }
-            }
-
-            page.imagePage = replacement
-            page.spreadPage?.let(::cleanupImage)
-            page.spreadPage = null
-            cleanupImage(old)
-            replacement.invalidate()
-            viewerState.invalidate()
-            replacement
-        }
-    }
-    // RK <--
 
     /**
      * Tells this viewer to set the given [chapters] as active. If the pager is currently idle,
@@ -2774,4 +2388,166 @@ open class WebGpuViewer(
         moveToPage(target)
         noteArrival(target, direction) // RK
     }
+
+    // RU --> what on-device upscaling (WebGpuUpscale) borrows from the reader: its pages, and drawing an upscale
+    private inner class UpscaleHost : WebGpuUpscale.Host<ViewerPage, ViewerReaderPage> {
+        override val lock: Any get() = this@WebGpuViewer.lock
+        override val destroyed: Boolean get() = this@WebGpuViewer.destroyed
+
+        override fun state(page: ViewerReaderPage) = page.upscale
+
+        override fun readerPage(page: ViewerReaderPage) = page.page
+
+        override fun imagePage(anchor: ViewerPage) = anchor as? ViewerReaderPage
+
+        override fun isCached(page: ViewerReaderPage) = pageInCache(page)
+
+        override fun cachedPages() = pageCache.values.filterIsInstance<ViewerReaderPage>()
+
+        override fun visiblePages() = synchronized(lock) { cachedPages().filter { it.imagePage.isOnScreen && it.isDecoded } }
+
+        override fun isDecoded(page: ViewerReaderPage) = page.isDecoded
+
+        override fun current() = currentPage?.let { synchronized(lock) { findInCache(pageKey(it)) } }
+
+        override fun ahead(anchor: ViewerPage, count: Int): List<ViewerReaderPage> {
+            val pages = ArrayList<ViewerReaderPage>(count)
+            var cursor: ViewerPage? = anchor
+            while (pages.size < count) {
+                cursor = cursor?.next ?: break
+                (cursor as? ViewerReaderPage)?.let(pages::add)
+            }
+            return pages
+        }
+
+        override fun name(page: ViewerReaderPage) = pageName(page)
+
+        override fun reloadAll() = onPageSettingsChanged()
+
+        override fun show(page: ViewerReaderPage, pixels: ByteBuffer, width: Int, height: Int, strip: Boolean): Boolean {
+            val background = if (general.automaticBackground) null else readerBackgroundColor()
+            val image = runBlocking {
+                Image(
+                    pixels.duplicate().apply { clear() },
+                    width,
+                    height,
+                    createMipMaps = !strip,
+                    // A strip's stretched rest shows through, so it needs a colour behind it.
+                    backgroundColor = if (strip) background ?: readerBackgroundColor() else background,
+                )
+            }
+            val installed = swapImageSingleInPlace(page, image, highQuality = !strip)
+            if (installed == null) {
+                ImagePage.ImageSingle(image).cleanup()
+                return false
+            }
+            if (strip) synchronized(lock) { page.upscale.strip = installed }
+            return true
+        }
+
+        override fun showBand(page: ViewerReaderPage, pixels: ByteBuffer, width: Int, y0: Int, y1: Int) {
+            val target = liveStrip(page) ?: return
+            runBlocking { target.image?.update(pixels.duplicate().apply { clear() }, Rect(0, y0, width, y1)) }
+            target.invalidate()
+            viewerState.invalidate()
+        }
+
+        override fun finishStrip(page: ViewerReaderPage, pixels: ByteBuffer): Boolean {
+            val target = liveStrip(page) ?: return false
+            runBlocking { target.image?.createMipMaps(pixels.duplicate().apply { clear() }) }
+            synchronized(lock) { target.highQuality = true }
+            target.invalidate()
+            viewerState.invalidate()
+            return true
+        }
+
+        override fun post(block: () -> Unit) {
+            scope.launch { block() }
+        }
+
+        /** [page]'s strip, while it is still the image the page shows. */
+        private fun liveStrip(page: ViewerReaderPage): ImagePage.ImageSingle? = synchronized(lock) {
+            (page.upscale.strip as? ImagePage.ImageSingle)?.takeIf {
+                pageInCache(page) && page.imagePage === it && !it.destroyed
+            }
+        }
+    }
+
+    /**
+     * Replaces [page]'s decoded [ImagePage.ImageSingle] with [newImage] while preserving trim
+     * proportions (zero scroll jump in continuous mode) and user pan/zoom (in paged mode).
+     */
+    private fun swapImageSingleInPlace(
+        page: ViewerReaderPage,
+        newImage: Image,
+        highQuality: Boolean,
+    ): ImagePage.ImageSingle? {
+        return synchronized(lock) {
+            if (destroyed || !pageInCache(page)) return@synchronized null
+            val old = page.imagePage as? ImagePage.ImageSingle ?: return@synchronized null
+            if (old.destroyed || old === page.preview) return@synchronized null
+
+            old.image?.trim?.let { t ->
+                val sx = newImage.width.toFloat() / old.width.toFloat().coerceAtLeast(1f)
+                val sy = newImage.height.toFloat() / old.height.toFloat().coerceAtLeast(1f)
+                newImage.trim = Rect(
+                    (t.left * sx).toInt().coerceIn(0, newImage.width),
+                    (t.top * sy).toInt().coerceIn(0, newImage.height),
+                    (t.right * sx).toInt().coerceIn(0, newImage.width),
+                    (t.bottom * sy).toInt().coerceIn(0, newImage.height),
+                )
+            }
+
+            val replacement = ImagePage.ImageSingle(newImage).apply {
+                this.highQuality = highQuality
+            }
+
+            if (!isContinuous) {
+                if (old.atHome) {
+                    if (!isDualPageMode() && !applyWideZoomIfNeeded(replacement)) {
+                        applyFitModeAnchor(replacement)
+                    }
+                } else {
+                    val ratio = old.width.toFloat() / newImage.width.toFloat().coerceAtLeast(1f)
+                    replacement.parent = viewerState
+                    if (!isDualPageMode() && !applyWideZoomIfNeeded(replacement)) {
+                        applyFitModeAnchor(replacement)
+                    }
+                    replacement.scale = (old.scale * ratio).coerceAtLeast(replacement.minScale)
+                    replacement.x = old.x
+                    replacement.y = old.y
+                }
+            }
+
+            page.imagePage = replacement
+            page.spreadPage?.let(::cleanupImage)
+            page.spreadPage = null
+            cleanupImage(old)
+            replacement.invalidate()
+            viewerState.invalidate()
+            replacement
+        }
+    }
+
+    /** Decodes [page] from its cached upscale [file] of [modelId]; true when the page needs no other decode. */
+    private suspend fun decodeUpscaled(page: ViewerReaderPage, file: File, modelId: String): Boolean {
+        return runCatching {
+            file.inputStream().use { input ->
+                synchronized(lock) {
+                    if (!pageInCache(page) || page.isDecoded || page.streaming) {
+                        if (pageInCache(page)) page.state = PageState.IDLE
+                        return true
+                    }
+                }
+                page.upscale.upscaledForModel = modelId
+                buildPage(page, ImageDecoder.open(input), streaming = false) { false }
+            }
+            true
+        }.getOrElse { e ->
+            page.upscale.upscaledForModel = null
+            logcat(LogPriority.WARN, e) { "Cached upscaled decode failed; falling back to original" }
+            false
+        }
+    }
+    // RU <--
 }

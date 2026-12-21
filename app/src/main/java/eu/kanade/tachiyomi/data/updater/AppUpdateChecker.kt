@@ -37,9 +37,11 @@ class AppUpdateChecker(
     }
 }
 
-// RK --> Fork release repo: nightly and release builds check Orifarius/reikai-img-upscale.
+// RK --> Reikai release repos: nightly builds check the -preview release bucket, stable checks the main
+//        repo. The bucket keeps its repo name: renaming it on GitHub would strand every installed
+//        build that already polls the old one.
 val GITHUB_REPO: String by lazy {
-    "Orifarius/reikai-img-upscale"
+    "Orifarius/reikai-img-upscale" // RU: the fork's own releases, nightly or not
 }
 // RK <--
 

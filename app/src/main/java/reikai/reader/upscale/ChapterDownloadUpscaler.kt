@@ -15,7 +15,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import logcat.LogPriority
-import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.metadata.comicinfo.COMIC_INFO_FILE
@@ -40,11 +39,9 @@ object ChapterDownloadUpscaler {
         tmpDir: UniFile,
         notifier: DownloadNotifier? = null,
     ) {
-        val graph = runCatching { context.appGraph }.getOrNull() ?: return
-        val prefs = graph.readerPreferences
-        if (!prefs.upscaleOnDownload.get()) return
+        val enhancer = ImageEnhancer.from(context) ?: return
+        if (!enhancer.preferences.onDownload.get()) return
 
-        val enhancer = graph.imageEnhancer
         if (!enhancer.isReadyForBatchUpscale()) {
             logcat(LogPriority.INFO) {
                 "Auto-upscale download skipped for '${download.chapter.name}': NPU or model unavailable"

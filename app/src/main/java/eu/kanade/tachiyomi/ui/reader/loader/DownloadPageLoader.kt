@@ -10,7 +10,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderChapter
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import mihon.core.archive.archiveReader
-import reikai.reader.upscale.ChapterDownloadUpscaler // RK
+import reikai.reader.upscale.ChapterDownloadUpscaler // RU
 import tachiyomi.domain.manga.model.Manga
 
 /**
@@ -41,7 +41,7 @@ internal class DownloadPageLoader(
         return if (chapterPath?.isFile == true) {
             getPagesFromArchive(chapterPath)
         } else {
-            getPagesFromDirectory(chapterPath)
+            getPagesFromDirectory(chapterPath) // RU: the folder, where the upscale marker is
         }
     }
 
@@ -56,7 +56,7 @@ internal class DownloadPageLoader(
     }
 
     private suspend fun getPagesFromDirectory(chapterPath: UniFile?): List<ReaderPage> {
-        // RK: the pages the download upscaled; one that failed there is upscaled live
+        // RU: the pages the download upscaled; one that failed there is upscaled live
         val upscaled = chapterPath?.findFile(ChapterDownloadUpscaler.UPSCALED_MARKER_FILE)?.let { marker ->
             runCatching { marker.openInputStream().use(ChapterDownloadUpscaler::upscaledStems) }.getOrNull()
         }.orEmpty()
@@ -66,7 +66,7 @@ internal class DownloadPageLoader(
                 context.contentResolver.openInputStream(page.uri ?: Uri.EMPTY)!!
             }.apply {
                 status = Page.State.Ready
-                // RK: the file's name, last in a file or a document URI alike
+                // RU: the file's name, last in a file or a document URI alike
                 isPreUpscaled = page.uri?.lastPathSegment?.let(ChapterDownloadUpscaler::stemOf) in upscaled
             }
         }

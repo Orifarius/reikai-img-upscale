@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import eu.kanade.tachiyomi.ui.reader.viewer.Viewer
 import eu.kanade.tachiyomi.ui.reader.viewer.webgpu.WebGpuViewer
 import kotlinx.coroutines.CancellationException
@@ -71,23 +70,23 @@ private val maxWidthChoices = listOf(
  * Reader Filters-tab controls for on-device LiteRT Tensor G5 NPU image upscaling.
  */
 @Composable
-internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel, viewerFlow: StateFlow<Viewer?>) {
+internal fun ColumnScope.MangaUpscaleSettings(viewerFlow: StateFlow<Viewer?>) {
     val viewer by viewerFlow.collectAsState()
     if (viewer !is WebGpuViewer) return
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val preferences = viewModel.preferences
     // None where the sheet is drawn without the app, as in its own tests: nothing to set up there.
     val enhancer = remember(context) { ImageEnhancer.from(context) } ?: return
+    val preferences = enhancer.preferences
     val modelStore = enhancer.modelStore
 
-    val enabled by preferences.upscaleEnabled.collectAsState()
-    val onDownloadEnabled by preferences.upscaleOnDownload.collectAsState()
-    val selectedLiveModelId by preferences.upscaleModelId.collectAsState()
-    val selectedDownloadModelId by preferences.upscaleDownloadModelId.collectAsState()
-    val preloadCount by preferences.upscalePreloadCount.collectAsState()
-    val maxInputWidth by preferences.upscaleMaxInputWidth.collectAsState()
+    val enabled by preferences.enabled.collectAsState()
+    val onDownloadEnabled by preferences.onDownload.collectAsState()
+    val selectedLiveModelId by preferences.liveModelId.collectAsState()
+    val selectedDownloadModelId by preferences.downloadModelId.collectAsState()
+    val preloadCount by preferences.preloadCount.collectAsState()
+    val maxInputWidth by preferences.maxInputWidth.collectAsState()
     val status by enhancer.status.collectAsState()
     val modelRevision by modelStore.revision.collectAsState()
 
@@ -127,17 +126,17 @@ internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel
             // Read afresh: the list on screen lags the imports, and each role needs the models now on disk.
             val installedIds = withIOContext { modelStore.listInstalledModels().mapTo(HashSet()) { it.first.id } }
             BuiltInUpscaleModels.afterImport(
-                selected = preferences.upscaleModelId.get(),
+                selected = preferences.liveModelId.get(),
                 roleDefault = BuiltInUpscaleModels.DEFAULT_LIVE_ID,
                 installed = installedIds,
                 imported = importedIds,
-            )?.let(preferences.upscaleModelId::set)
+            )?.let(preferences.liveModelId::set)
             BuiltInUpscaleModels.afterImport(
-                selected = preferences.upscaleDownloadModelId.get(),
+                selected = preferences.downloadModelId.get(),
                 roleDefault = BuiltInUpscaleModels.DEFAULT_DOWNLOAD_ID,
                 installed = installedIds,
                 imported = importedIds,
-            )?.let(preferences.upscaleDownloadModelId::set)
+            )?.let(preferences.downloadModelId::set)
         }
     }
 
@@ -191,7 +190,7 @@ internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel
 
     CheckboxItem(
         label = stringResource(MR.strings.pref_ai_upscaling_enable),
-        pref = preferences.upscaleEnabled,
+        pref = preferences.enabled,
     )
 
     if (enabled && installedModels.isNotEmpty()) {
@@ -199,7 +198,7 @@ internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel
             title = stringResource(MR.strings.pref_ai_upscaling_live_model),
             models = installedModels,
             selectedModelId = selectedLiveModelId,
-            onSelect = { preferences.upscaleModelId.set(it) },
+            onSelect = { preferences.liveModelId.set(it) },
             onDeleteCustom = { spec ->
                 scope.launch { withIOContext { modelStore.deleteModel(spec) } }
             },
@@ -212,14 +211,14 @@ internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel
             valueRange = 0..5,
             label = stringResource(MR.strings.pref_ai_upscaling_preload),
             valueString = preloadCount.coerceIn(0, 5).toString(),
-            onChange = { preferences.upscalePreloadCount.set(it) },
+            onChange = { preferences.preloadCount.set(it) },
             pillColor = MaterialTheme.colorScheme.surfaceContainerHighest,
         )
     }
 
     CheckboxItem(
         label = stringResource(MR.strings.pref_ai_upscaling_on_download),
-        pref = preferences.upscaleOnDownload,
+        pref = preferences.onDownload,
     )
 
     if (onDownloadEnabled && installedModels.isNotEmpty()) {
@@ -227,7 +226,7 @@ internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel
             title = stringResource(MR.strings.pref_ai_upscaling_download_model),
             models = installedModels,
             selectedModelId = selectedDownloadModelId,
-            onSelect = { preferences.upscaleDownloadModelId.set(it) },
+            onSelect = { preferences.downloadModelId.set(it) },
             onDeleteCustom = { spec ->
                 scope.launch { withIOContext { modelStore.deleteModel(spec) } }
             },
@@ -251,7 +250,7 @@ internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel
             maxWidthChoices.map { (value, label) ->
                 FilterChip(
                     selected = maxInputWidth == value,
-                    onClick = { preferences.upscaleMaxInputWidth.set(value) },
+                    onClick = { preferences.maxInputWidth.set(value) },
                     label = {
                         Text(label ?: stringResource(MR.strings.pref_ai_upscaling_unlimited))
                     },

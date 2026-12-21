@@ -1,13 +1,10 @@
 package eu.kanade.presentation.more.settings.screen
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.category.visualName
@@ -30,8 +27,7 @@ import reikai.presentation.settings.download.DownloadDelaySlider
 import reikai.presentation.settings.download.SourceDelaysRoute
 import reikai.presentation.settings.download.ownDelayCount
 import reikai.presentation.settings.download.sourceDelayRows
-import reikai.reader.upscale.BuiltInUpscaleModels
-import tachiyomi.core.common.util.lang.withIOContext
+import reikai.reader.upscale.rememberUpscaleDownloadItems // RU
 import tachiyomi.domain.category.model.Category
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.i18n.MR
@@ -58,20 +54,7 @@ data object SettingsDownloadScreen : SearchableSettings {
         // RK <--
 
         val downloadPreferences = remember { context.appGraph.downloadPreferences }
-        // RK: post-download NPU upscaling preference
-        val readerPreferences = remember { context.appGraph.readerPreferences }
-        val upscaleOnDownload by readerPreferences.upscaleOnDownload.collectAsState()
-        val upscaleModelStore = remember { context.appGraph.imageEnhancer.modelStore }
-        val upscaleModelRevision by upscaleModelStore.revision.collectAsState()
-        var upscaleModelEntries by remember {
-            mutableStateOf(BuiltInUpscaleModels.ALL.associate { it.id to it.displayName })
-        }
-        LaunchedEffect(upscaleModelRevision) {
-            val installed = withIOContext { upscaleModelStore.listInstalledModels().map { it.first } }
-            if (installed.isNotEmpty()) {
-                upscaleModelEntries = installed.associate { it.id to it.displayName }
-            }
-        }
+        val upscaleItems = rememberUpscaleDownloadItems(visible = showsContent(ContentType.MANGA)) // RU
         // RK: light-novel download options
         val novelPreferences = remember { context.appGraph.novelPreferences }
         val mangaPreferences = remember { context.appGraph.mangaPreferences } // RK
@@ -90,23 +73,7 @@ data object SettingsDownloadScreen : SearchableSettings {
                 visible = showsContent(ContentType.MANGA), // RK
             ),
             indexRenewItem(downloadPreferences.downloadIndexRenewHours), // RK
-            // RK --> Automatic post-download NPU upscaling for instant crisp reading
-            Preference.PreferenceItem.SwitchPreference(
-                preference = readerPreferences.upscaleOnDownload,
-                title = stringResource(MR.strings.pref_ai_upscaling_on_download),
-                subtitle = stringResource(MR.strings.pref_ai_upscaling_on_download_summary),
-                visible = showsContent(ContentType.MANGA),
-            ),
-            Preference.PreferenceItem.ListPreference(
-                preference = readerPreferences.upscaleDownloadModelId,
-                entries = upscaleModelEntries,
-                title = stringResource(MR.strings.pref_ai_upscaling_download_model),
-                subtitleProvider = { value, entries ->
-                    entries[value] ?: entries[BuiltInUpscaleModels.DEFAULT_DOWNLOAD_ID] ?: entries.values.firstOrNull().orEmpty()
-                },
-                visible = showsContent(ContentType.MANGA) && upscaleOnDownload,
-            ),
-            // RK <--
+            *upscaleItems.toTypedArray(), // RU: upscale on download and its model
             // RK: the concurrency sliders moved into downloadSpeedGroup, beside the delays
             // RK --> duplicated manga/novel download options, split into content-type sub-groups so each
             // row reads clean and the two never drift (the manga/novel builders are parameter-identical).

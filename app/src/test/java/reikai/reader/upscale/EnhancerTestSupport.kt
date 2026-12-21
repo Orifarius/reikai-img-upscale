@@ -1,6 +1,5 @@
 package reikai.reader.upscale
 
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -13,8 +12,8 @@ internal const val TIMEOUT_SECONDS = 10L
 
 /** An enhancer with live upscaling off: a job is polled and vetted, then ends cancelled, needing no NPU. */
 internal fun idleEnhancer(): ImageEnhancer {
-    val preferences = mockk<ReaderPreferences> {
-        every { upscaleEnabled } returns mockk { every { get() } returns false }
+    val preferences = mockk<UpscalePreferences> {
+        every { enabled } returns mockk { every { get() } returns false }
     }
     return ImageEnhancer(mockk(), mockk(), mockk(), preferences)
 }

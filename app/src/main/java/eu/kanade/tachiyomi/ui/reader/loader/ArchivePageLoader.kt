@@ -4,7 +4,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.util.lang.compareToCaseInsensitiveNaturalOrder
 import mihon.core.archive.ArchiveReader
-import reikai.reader.upscale.ChapterDownloadUpscaler // RK
+import reikai.reader.upscale.ChapterDownloadUpscaler // RU
 import tachiyomi.core.common.util.system.ImageUtil
 
 /**
@@ -14,8 +14,8 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
     override var isLocal: Boolean = true
 
     override suspend fun getPages(): List<ReaderPage> = reader.useEntries { entries ->
-        val allEntries = entries.toList() // RK
-        // RK: the pages the download upscaled; one that failed there is upscaled live
+        val allEntries = entries.toList() // RU
+        // RU: the pages the download upscaled; one that failed there is upscaled live
         val upscaled = allEntries.firstOrNull {
             it.isFile && it.name.substringAfterLast('/') == ChapterDownloadUpscaler.UPSCALED_MARKER_FILE
         }?.let { marker ->
@@ -28,7 +28,7 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
                 ReaderPage(i).apply {
                     stream = { reader.getInputStream(entry.name)!! }
                     status = Page.State.Ready
-                    isPreUpscaled = ChapterDownloadUpscaler.stemOf(entry.name) in upscaled // RK
+                    isPreUpscaled = ChapterDownloadUpscaler.stemOf(entry.name) in upscaled // RU
                 }
             }
             .toList()

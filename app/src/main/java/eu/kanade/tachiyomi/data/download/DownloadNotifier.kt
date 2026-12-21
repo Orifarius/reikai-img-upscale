@@ -159,7 +159,7 @@ class DownloadNotifier(
         }
     }
 
-    // RK --> Shows live page/tile progress in the download notification during post-download NPU upscaling
+    // RU --> Shows live page/tile progress in the download notification during post-download NPU upscaling
     suspend fun onUpscaleProgress(
         download: Download,
         pageIndex: Int,
@@ -226,7 +226,7 @@ class DownloadNotifier(
             show(Notifications.ID_DOWNLOAD_CHAPTER_PROGRESS)
         }
     }
-    // RK <--
+    // RU <--
 
     /**
      * Show notification when download is paused.

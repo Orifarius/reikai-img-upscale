@@ -8,7 +8,6 @@ import ca.mpreg.imagedecoder.ImageDecoder
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +43,7 @@ class ImageEnhancer(
     private val context: Context,
     val modelStore: UpscaleModelStore,
     val cache: ImageEnhancementCache,
-    private val readerPreferences: ReaderPreferences,
+    val preferences: UpscalePreferences,
 ) {
     enum class Priority(val rank: Int) {
         VISIBLE(0),
@@ -268,7 +267,7 @@ class ImageEnhancer(
     fun probeBackend(): BackendProbe = backend.probeStatus(context)
 
     fun isEnabledAndReady(): Boolean {
-        if (!readerPreferences.upscaleEnabled.get()) return false
+        if (!preferences.enabled.get()) return false
         if (!probeBackend().available) return false
         return resolveSelectedModel() != null
     }
@@ -280,17 +279,17 @@ class ImageEnhancer(
     }
 
     fun resolveSelectedModel(): Pair<UpscaleModelSpec, File>? {
-        val prefId = readerPreferences.upscaleModelId.get()
+        val prefId = preferences.liveModelId.get()
         return modelStore.resolveModel(prefId)
     }
 
     fun resolveDownloadModel(): Pair<UpscaleModelSpec, File>? {
-        val prefId = readerPreferences.upscaleDownloadModelId.get()
+        val prefId = preferences.downloadModelId.get()
         return modelStore.resolveModel(prefId)
     }
 
     fun getCachedFile(sourceKey: String): File? {
-        if (!readerPreferences.upscaleEnabled.get()) return null
+        if (!preferences.enabled.get()) return null
         val (spec, modelFile) = resolveSelectedModel() ?: return null
         val key = cache.cacheKey(sourceKey, spec.id, modelFile.length())
         return cache.getFile(key)
@@ -648,7 +647,7 @@ class ImageEnhancer(
             val srcW = srcBitmap.width
             val srcH = srcBitmap.height
 
-            val maxWidth = readerPreferences.upscaleMaxInputWidth.get()
+            val maxWidth = preferences.maxInputWidth.get()
             if (maxWidth > 0 && srcW >= maxWidth) {
                 batch.deferred.complete(null)
                 return true
@@ -729,7 +728,7 @@ class ImageEnhancer(
 
     /** Live reader upscale path (progressive WebGPU RGBA ByteBuffer). */
     private fun processLiveJob(job: QueuedJob): Boolean {
-        if (!readerPreferences.upscaleEnabled.get()) return false
+        if (!preferences.enabled.get()) return false
         val isCancelled = { job.cancelled.get() || !job.listener.isStillWanted() }
         if (isCancelled()) return false
 
@@ -776,7 +775,7 @@ class ImageEnhancer(
             val srcW = srcBitmap.width
             val srcH = srcBitmap.height
 
-            val maxWidth = readerPreferences.upscaleMaxInputWidth.get()
+            val maxWidth = preferences.maxInputWidth.get()
             if (maxWidth > 0 && srcW >= maxWidth) {
                 val reason = "Skipped (${srcW}x${srcH}, width >= $maxWidth px)"
                 logcat(LogPriority.INFO) { "Upscale $reason for ${job.label}" }

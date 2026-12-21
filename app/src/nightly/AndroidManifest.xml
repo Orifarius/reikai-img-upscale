@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- RU: the fork's name, beside Reikai's own nightly -->
     <application
         android:label="Reikai Upscale"
         tools:replace="android:label" />
