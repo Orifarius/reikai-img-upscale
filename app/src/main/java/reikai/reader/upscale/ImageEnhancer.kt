@@ -77,7 +77,8 @@ class ImageEnhancer(
     }
 
     /**
-     * Callbacks delivered from the worker thread for a single live reader upscale request.
+     * Callbacks delivered from the worker thread for a single live reader upscale request. Exactly one
+     * of [onCachedFileReady], [onComplete], [onSkippedOrFailed] and [onCancelled] ends a request.
      */
     interface Listener {
         fun isStillWanted(): Boolean
@@ -91,16 +92,32 @@ class ImageEnhancer(
             firstBand: Boolean,
         )
         fun onComplete(rgbaBuffer: ByteBuffer, outWidth: Int, outHeight: Int, wasProgressive: Boolean)
+
+        /** This image will not upscale with these settings: unsupported, over a limit, or it failed. */
         fun onSkippedOrFailed(reason: String) {}
+
+        /** Dropped unfinished: cancelled, unwanted or preempted. Asking again may well succeed. */
+        fun onCancelled() {}
     }
 
+    /** One request's share of a job, which every request for the same image shares. */
     class RequestHandle internal constructor(
         private val job: QueuedJob,
-        private val onCancel: (QueuedJob) -> Unit,
+        private val listener: Listener,
+        /** What this request asked for; the job runs at the highest any of its requests asked. */
+        val priority: Priority,
+        private val onCancel: (QueuedJob, Listener) -> Unit,
     ) {
+        private val cancelled = AtomicBoolean(false)
+
+        /** Its result may still come: neither cancelled nor delivered. */
+        val isActive: Boolean
+            get() = !cancelled.get() && !job.cancelled.get() && job.isOpen
+
+        /** Stops this request's callbacks; the job stops only once no request wants it. */
         fun cancel() {
-            if (job.cancelled.compareAndSet(false, true)) {
-                onCancel(job)
+            if (cancelled.compareAndSet(false, true)) {
+                onCancel(job, listener)
             }
         }
     }
@@ -118,14 +135,89 @@ class ImageEnhancer(
     internal class QueuedJob(
         val key: String,
         val label: String,
-        val priority: Priority,
-        val sequence: Long,
+        priority: Priority,
+        sequence: Long,
         val streamProvider: () -> InputStream?,
-        val listener: Listener,
+        listener: Listener,
         val batch: BatchSpec? = null,
     ) : Comparable<QueuedJob> {
+        // Changed only while the job is out of the queue, which orders by them on insert.
+        @Volatile
+        var priority: Priority = priority
+
+        @Volatile
+        var sequence: Long = sequence
+
         val cancelled = AtomicBoolean(false)
         val preempted = AtomicBoolean(false)
+
+        // Guards the subscribers. Taken under the enhancer's lock, never the other way round, and
+        // never held while a listener runs.
+        private val subscriberLock = Any()
+        private val subscribers = ArrayList<Listener>(1).apply { add(listener) }
+
+        /** False once a final callback went out: a later request needs a job of its own. */
+        @Volatile
+        var isOpen = true
+            private set
+
+        /** Bumped by every [subscribe], so the worker can tell that a request joined while it vetted. */
+        @Volatile
+        var joins = 0
+            private set
+
+        fun subscribe(listener: Listener): Boolean {
+            synchronized(subscriberLock) {
+                if (!isOpen) return false
+                subscribers += listener
+                joins++
+                return true
+            }
+        }
+
+        /** True when [listener] was the last subscriber. */
+        fun unsubscribe(listener: Listener): Boolean = synchronized(subscriberLock) {
+            subscribers.remove(listener)
+            subscribers.isEmpty()
+        }
+
+        private fun current(): List<Listener> = synchronized(subscriberLock) { subscribers.toList() }
+
+        /** Who a final callback goes to: everyone, once. */
+        private fun close(): List<Listener> {
+            synchronized(subscriberLock) {
+                if (!isOpen) return emptyList()
+                isOpen = false
+                return subscribers.toList()
+            }
+        }
+
+        /** Every callback, fanned out to the subscribers; a buffer goes as a view of its own to each. */
+        val listener: Listener = object : Listener {
+            override fun isStillWanted() = current().any { it.isStillWanted() }
+
+            override fun onCachedFileReady(file: File) = close().forEach { it.onCachedFileReady(file) }
+
+            override fun onProgressiveBandReady(
+                rgbaBuffer: ByteBuffer,
+                outWidth: Int,
+                outHeight: Int,
+                bandOutY0: Int,
+                bandOutY1: Int,
+                firstBand: Boolean,
+            ) = current().forEach {
+                it.onProgressiveBandReady(rgbaBuffer.view(), outWidth, outHeight, bandOutY0, bandOutY1, firstBand)
+            }
+
+            override fun onComplete(rgbaBuffer: ByteBuffer, outWidth: Int, outHeight: Int, wasProgressive: Boolean) =
+                close().forEach { it.onComplete(rgbaBuffer.view(), outWidth, outHeight, wasProgressive) }
+
+            override fun onSkippedOrFailed(reason: String) = close().forEach { it.onSkippedOrFailed(reason) }
+
+            override fun onCancelled() = close().forEach { it.onCancelled() }
+        }
+
+        private fun ByteBuffer.view(): ByteBuffer = duplicate().apply { clear() }
 
         override fun compareTo(other: QueuedJob): Int {
             val p = priority.rank.compareTo(other.priority.rank)
@@ -255,6 +347,7 @@ class ImageEnhancer(
                     wasProgressive: Boolean,
                 ) { deferred.complete(null) }
                 override fun onSkippedOrFailed(reason: String) { deferred.complete(null) }
+                override fun onCancelled() { deferred.complete(null) }
             },
             batch = batchSpec,
         )
@@ -278,6 +371,10 @@ class ImageEnhancer(
         }
     }
 
+    /**
+     * Asks for [sourceKey] upscaled. A request for an image already queued or running joins that job, so
+     * every page showing the image (a split page's two halves, a page shown again) gets the result.
+     */
     fun enqueue(
         sourceKey: String,
         label: String,
@@ -285,30 +382,19 @@ class ImageEnhancer(
         streamProvider: () -> InputStream?,
         listener: Listener,
     ): RequestHandle {
-        val job = QueuedJob(
-            key = sourceKey,
-            label = label,
-            priority = priority,
-            sequence = seqGen.incrementAndGet(),
-            streamProvider = streamProvider,
-            listener = listener,
-        )
-
         synchronized(lock) {
-            val running = activeJob
-            if (running != null && !running.cancelled.get() && running.key == sourceKey) {
-                return RequestHandle(running) {}
-            }
-
-            pendingByKey[sourceKey]?.let { existing ->
-                if (existing.priority.rank <= priority.rank) {
-                    return RequestHandle(existing) {}
+            val job = join(sourceKey, listener)?.also { promote(it, priority) }
+                ?: QueuedJob(
+                    key = sourceKey,
+                    label = label,
+                    priority = priority,
+                    sequence = seqGen.incrementAndGet(),
+                    streamProvider = streamProvider,
+                    listener = listener,
+                ).also {
+                    pendingByKey[sourceKey] = it
+                    queue.offer(it)
                 }
-                existing.cancelled.set(true)
-                queue.remove(existing)
-            }
-            pendingByKey[sourceKey] = job
-            queue.offer(job)
 
             if (priority == Priority.VISIBLE) {
                 activeJob?.takeIf { it.priority != Priority.VISIBLE && it.key != sourceKey }?.let { runningJob ->
@@ -318,15 +404,38 @@ class ImageEnhancer(
                     runningJob.cancelled.set(true)
                 }
             }
+            return RequestHandle(job, listener, priority, ::detach)
+        }
+    }
+
+    /** Adds [listener] to the reader job for [key] still to deliver: the one running, else the one queued. Under [lock]. */
+    private fun join(key: String, listener: Listener): QueuedJob? =
+        listOfNotNull(activeJob, pendingByKey[key]).firstOrNull {
+            it.key == key && it.batch == null && !it.cancelled.get() && it.subscribe(listener)
         }
 
-        return RequestHandle(job) { cancelledJob ->
-            synchronized(lock) {
-                if (pendingByKey[cancelledJob.key] === cancelledJob) {
-                    pendingByKey.remove(cancelledJob.key)
-                }
-                queue.remove(cancelledJob)
+    /** Raises [job] to [priority]; a visible request also makes it the newest. Under [lock]. */
+    private fun promote(job: QueuedJob, priority: Priority) {
+        val raise = priority.rank < job.priority.rank
+        if (!raise && priority != Priority.VISIBLE) return
+        // Out of the queue to re-rank it; not in it, the worker has it and only preemption reads its rank.
+        val queued = queue.remove(job)
+        if (raise) job.priority = priority
+        if (queued) {
+            job.sequence = seqGen.incrementAndGet()
+            queue.offer(job)
+        }
+    }
+
+    /** A request let go of [job]: the job stops once no request wants it. */
+    private fun detach(job: QueuedJob, listener: Listener) {
+        synchronized(lock) {
+            if (!job.unsubscribe(listener)) return
+            job.cancelled.set(true)
+            if (pendingByKey[job.key] === job) {
+                pendingByKey.remove(job.key)
             }
+            queue.remove(job)
         }
     }
 
@@ -354,13 +463,17 @@ class ImageEnhancer(
             queued.forEach { it.cancelled.set(true) }
             queue.clear()
             pendingByKey.clear()
-            activeJob?.cancelled?.set(true)
+            activeJob?.let {
+                // Not back in line as a preempted download page would be.
+                it.preempted.set(false)
+                it.cancelled.set(true)
+            }
             if (unloadModel) {
                 unloadRequested = true
             }
             queued
         }
-        dropped.forEach { it.listener.onSkippedOrFailed("Cancelled") }
+        dropped.forEach { it.listener.onCancelled() }
     }
 
     fun beginBatchChapter(chapterId: Long, chapterName: String, totalPages: Int, modelTag: String) {
@@ -435,8 +548,14 @@ class ImageEnhancer(
                 continue
             }
 
+            val joins = job.joins
             val wanted = !job.cancelled.get() && job.listener.isStillWanted()
             val accepted = synchronized(lock) {
+                if (!wanted && !job.cancelled.get() && job.joins != joins) {
+                    // A request joined after the vote: back in line, to be asked again.
+                    queue.offer(job)
+                    return@synchronized null
+                }
                 if (pendingByKey[job.key] === job) {
                     pendingByKey.remove(job.key)
                 }
@@ -447,9 +566,9 @@ class ImageEnhancer(
                         unloadRequested = false
                     }
                 }
-            }
+            } ?: continue
             if (!accepted) {
-                job.listener.onSkippedOrFailed("Cancelled")
+                job.listener.onCancelled()
                 continue
             }
 
@@ -472,28 +591,23 @@ class ImageEnhancer(
                 job.listener.onSkippedOrFailed(t.message ?: t.javaClass.simpleName)
                 finishedNormally = true
             } finally {
-                val retry = !finishedNormally && job.preempted.get() && job.batch != null &&
-                    job.listener.isStillWanted()
-                synchronized(lock) {
+                val stillWanted = !finishedNormally && job.batch != null && job.listener.isStillWanted()
+                val retry = synchronized(lock) {
                     if (activeJob === job) {
                         activeJob = null
                     }
-                    if (retry) {
-                        val retryJob = QueuedJob(
-                            key = job.key,
-                            label = job.label,
-                            priority = job.priority,
-                            sequence = job.sequence,
-                            streamProvider = job.streamProvider,
-                            listener = job.listener,
-                            batch = job.batch,
-                        )
-                        pendingByKey[retryJob.key] = retryJob
-                        queue.offer(retryJob)
+                    // A download page a visible one preempted goes back in line; a cancelAll since has
+                    // cleared the flag. The same job, so its download can still take it back out.
+                    (stillWanted && job.preempted.getAndSet(false)).also { back ->
+                        if (back) {
+                            job.cancelled.set(false)
+                            pendingByKey[job.key] = job
+                            queue.offer(job)
+                        }
                     }
                 }
                 if (!finishedNormally && !retry) {
-                    job.listener.onSkippedOrFailed("Cancelled")
+                    job.listener.onCancelled()
                 }
                 if (unloadRequested && queue.isEmpty()) {
                     runCatching { backend.unloadModel() }

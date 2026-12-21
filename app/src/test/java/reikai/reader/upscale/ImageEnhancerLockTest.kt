@@ -1,13 +1,8 @@
 package reikai.reader.upscale
 
-import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
-import io.mockk.every
-import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.io.File
-import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -19,11 +14,7 @@ import kotlin.concurrent.thread
  */
 class ImageEnhancerLockTest {
 
-    // Live upscaling off: a job is polled and vetted, then ends without needing an NPU.
-    private val preferences = mockk<ReaderPreferences> {
-        every { upscaleEnabled } returns mockk { every { get() } returns false }
-    }
-    private val enhancer = ImageEnhancer(mockk(), mockk(), mockk(), preferences)
+    private val enhancer = idleEnhancer()
 
     @Test
     fun `evicting a page while the worker vets another does not deadlock`() {
@@ -45,7 +36,7 @@ class ImageEnhancerLockTest {
             evicted.countDown()
         }
         evicting.awaitOrFail("the eviction never started")
-        enqueue(
+        val _ = enqueue(
             "second",
             listener(
                 wanted = {
@@ -74,7 +65,7 @@ class ImageEnhancerLockTest {
 
         fun run(name: String, wanted: Boolean) {
             val ended = CountDownLatch(1)
-            enqueue(
+            val _ = enqueue(
                 name,
                 listener(
                     wanted = {
@@ -93,21 +84,10 @@ class ImageEnhancerLockTest {
         run("unfinished", wanted = true)
 
         // A queued job dropped by cancelAll, with the worker held in another one.
-        val busy = CountDownLatch(1)
-        val release = CountDownLatch(1)
+        val release = enhancer.holdWorker()
         val dropped = CountDownLatch(1)
-        enqueue(
-            "busy",
-            listener(
-                onEnd = {
-                    busy.countDown()
-                    release.await()
-                },
-            ),
-        )
-        busy.awaitOrFail("the worker never took the busy job")
         thread(isDaemon = true) {
-            enqueue(
+            val _ = enqueue(
                 "queued",
                 listener(
                     onEnd = {
@@ -137,26 +117,7 @@ class ImageEnhancerLockTest {
     private fun enqueue(key: String, listener: ImageEnhancer.Listener) =
         enhancer.enqueue(key, key, ImageEnhancer.Priority.PRELOAD_NEXT, { null }, listener)
 
-    private fun CountDownLatch.awaitOrFail(message: String) =
-        assertTrue(await(TIMEOUT_SECONDS, TimeUnit.SECONDS), message)
-
-    private fun listener(wanted: () -> Boolean = { true }, onEnd: () -> Unit = {}) = object : ImageEnhancer.Listener {
-        override fun isStillWanted() = wanted()
-        override fun onCachedFileReady(file: File) = Unit
-        override fun onProgressiveBandReady(
-            rgbaBuffer: ByteBuffer,
-            outWidth: Int,
-            outHeight: Int,
-            bandOutY0: Int,
-            bandOutY1: Int,
-            firstBand: Boolean,
-        ) = Unit
-        override fun onComplete(rgbaBuffer: ByteBuffer, outWidth: Int, outHeight: Int, wasProgressive: Boolean) = Unit
-        override fun onSkippedOrFailed(reason: String) = onEnd()
-    }
-
     private companion object {
-        const val TIMEOUT_SECONDS = 10L
         const val LOCK_WAIT_SECONDS = 2L
     }
 }
