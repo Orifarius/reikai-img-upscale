@@ -15,9 +15,12 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
 
     override suspend fun getPages(): List<ReaderPage> = reader.useEntries { entries ->
         val allEntries = entries.toList() // RK
-        val preUpscaled = allEntries.any {
+        // RK: the pages the download upscaled; one that failed there is upscaled live
+        val upscaled = allEntries.firstOrNull {
             it.isFile && it.name.substringAfterLast('/') == ChapterDownloadUpscaler.UPSCALED_MARKER_FILE
-        }
+        }?.let { marker ->
+            runCatching { reader.getInputStream(marker.name)?.use(ChapterDownloadUpscaler::upscaledStems) }.getOrNull()
+        }.orEmpty()
         allEntries
             .filter { it.isFile && ImageUtil.isImage(it.name) { reader.getInputStream(it.name)!! } }
             .sortedWith { f1, f2 -> f1.name.compareToCaseInsensitiveNaturalOrder(f2.name) }
@@ -25,7 +28,7 @@ internal class ArchivePageLoader(private val reader: ArchiveReader) : PageLoader
                 ReaderPage(i).apply {
                     stream = { reader.getInputStream(entry.name)!! }
                     status = Page.State.Ready
-                    isPreUpscaled = preUpscaled // RK
+                    isPreUpscaled = ChapterDownloadUpscaler.stemOf(entry.name) in upscaled // RK
                 }
             }
             .toList()

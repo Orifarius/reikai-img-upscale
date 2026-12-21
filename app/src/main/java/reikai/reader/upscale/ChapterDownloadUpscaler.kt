@@ -19,6 +19,7 @@ import mihon.app.di.appGraph
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.core.metadata.comicinfo.COMIC_INFO_FILE
+import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -86,7 +87,7 @@ object ChapterDownloadUpscaler {
             for ((idx, file) in imageFiles.withIndex()) {
                 coroutineContext.ensureActive()
                 val name = file.name ?: continue
-                val stem = name.substringBeforeLast('.')
+                val stem = stemOf(name)
                 if (stem in doneStems) {
                     skippedCount++
                     continue
@@ -168,25 +169,17 @@ object ChapterDownloadUpscaler {
 
                     val tmpOut = writtenTmpFile
                     val ext = targetExt
-                    if (result != null && tmpOut != null && ext != null && tmpOut.length() > 0L) {
-                        val targetName = "$stem.$ext"
-                        file.delete()
-                        if (targetName != name) {
-                            tmpDir.findFile(targetName)?.delete()
-                        }
-                        if (!tmpOut.renameTo(targetName)) {
-                            logcat(LogPriority.WARN) { "Rename failed for upscaled page $targetName" }
-                            skippedCount++
-                        } else {
-                            upscaledCount++
-                        }
+                    if (result != null && tmpOut != null && ext != null && tmpOut.length() > 0L &&
+                        replacePage(tmpDir, file, name, tmpOut, "$stem.$ext")
+                    ) {
+                        upscaledCount++
+                        // Only a page really upscaled: the reader upscales the rest live.
+                        doneStems.add(stem)
+                        writeMarker(tmpDir, modelSpec.id, doneStems)
                     } else {
                         tmpOut?.delete()
                         skippedCount++
                     }
-
-                    doneStems.add(stem)
-                    writeMarker(tmpDir, modelSpec.id, doneStems)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -209,20 +202,59 @@ object ChapterDownloadUpscaler {
         }
     }
 
+    /** A page file's name without its folder or extension, as [UPSCALED_MARKER_FILE] lists it. */
+    fun stemOf(name: String): String = name.substringAfterLast('/').substringBeforeLast('.')
+
+    /**
+     * The pages [UPSCALED_MARKER_FILE] lists as upscaled. One an older build wrote lists the pages that
+     * failed too, which the reader then leaves as they are.
+     */
+    fun upscaledStems(marker: InputStream): Set<String> =
+        marker.bufferedReader().useLines { lines ->
+            lines.map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("model=") }
+                .toSet()
+        }
+
     private fun readCompletedStems(tmpDir: UniFile): Set<String> {
         val marker = tmpDir.findFile(UPSCALED_MARKER_FILE) ?: return emptySet()
-        return runCatching {
-            marker.openInputStream().bufferedReader().useLines { lines ->
-                lines.map { it.trim() }
-                    .filter { it.isNotEmpty() && !it.startsWith("model=") }
-                    .toSet()
-            }
-        }.getOrDefault(emptySet())
+        return runCatching { marker.openInputStream().use(::upscaledStems) }.getOrDefault(emptySet())
+    }
+
+    /**
+     * Puts [upscaled] in place of [original], named [name], as [targetName]. The original is set aside first
+     * and only deleted once the upscaled page is in, so a failed rename keeps the page rather than losing it.
+     */
+    private fun replacePage(
+        tmpDir: UniFile,
+        original: UniFile,
+        name: String,
+        upscaled: UniFile,
+        targetName: String,
+    ): Boolean {
+        val asideName = "$name.original.tmp"
+        tmpDir.findFile(asideName)?.delete()
+        if (!original.renameTo(asideName)) {
+            logcat(LogPriority.WARN) { "Could not set aside page $name for its upscaled copy" }
+            return false
+        }
+        if (targetName != name) {
+            tmpDir.findFile(targetName)?.delete()
+        }
+        if (upscaled.renameTo(targetName)) {
+            tmpDir.findFile(asideName)?.delete()
+            return true
+        }
+        logcat(LogPriority.WARN) { "Rename failed for upscaled page $targetName; keeping the original" }
+        tmpDir.findFile(asideName)?.renameTo(name)
+        return false
     }
 
     private fun writeMarker(tmpDir: UniFile, modelId: String, doneStems: Set<String>) {
         runCatching {
             tmpDir.findFile(UPSCALED_MARKER_FILE)?.delete()
+            // None upscaled: no marker, or the reader would take the chapter for done.
+            if (doneStems.isEmpty()) return
             val marker = tmpDir.createFile(UPSCALED_MARKER_FILE) ?: return
             marker.openOutputStream().bufferedWriter().use { writer ->
                 writer.appendLine("model=$modelId")

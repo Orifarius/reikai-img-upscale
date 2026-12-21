@@ -56,14 +56,18 @@ internal class DownloadPageLoader(
     }
 
     private suspend fun getPagesFromDirectory(chapterPath: UniFile?): List<ReaderPage> {
-        val preUpscaled = chapterPath?.findFile(ChapterDownloadUpscaler.UPSCALED_MARKER_FILE) != null // RK
+        // RK: the pages the download upscaled; one that failed there is upscaled live
+        val upscaled = chapterPath?.findFile(ChapterDownloadUpscaler.UPSCALED_MARKER_FILE)?.let { marker ->
+            runCatching { marker.openInputStream().use(ChapterDownloadUpscaler::upscaledStems) }.getOrNull()
+        }.orEmpty()
         val pages = downloadManager.buildPageList(source, manga, chapter.chapter)
         return pages.map { page ->
             ReaderPage(page.index, page.url, page.imageUrl) {
                 context.contentResolver.openInputStream(page.uri ?: Uri.EMPTY)!!
             }.apply {
                 status = Page.State.Ready
-                isPreUpscaled = preUpscaled // RK
+                // RK: the file's name, last in a file or a document URI alike
+                isPreUpscaled = page.uri?.lastPathSegment?.let(ChapterDownloadUpscaler::stemOf) in upscaled
             }
         }
     }

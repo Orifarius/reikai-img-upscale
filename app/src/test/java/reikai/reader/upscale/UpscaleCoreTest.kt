@@ -54,4 +54,14 @@ class UpscaleCoreTest {
         assertEquals("p3", queue.poll()?.key)
         assertEquals("dl1", queue.poll()?.key)
     }
+
+    @Test
+    fun `the marker lists the pages upscaled, matched by name without folder or extension`() {
+        val marker = "model=artcnn\n001\n003\n\n".byteInputStream()
+        assertEquals(setOf("001", "003"), ChapterDownloadUpscaler.upscaledStems(marker))
+        assertEquals("001", ChapterDownloadUpscaler.stemOf("001.webp"))
+        assertEquals("001", ChapterDownloadUpscaler.stemOf("Chapter 1/001.jpg"))
+        // A document URI's last segment is its document id, folders and all.
+        assertEquals("002__001", ChapterDownloadUpscaler.stemOf("primary:Reikai/downloads/x/002__001.jpg"))
+    }
 }

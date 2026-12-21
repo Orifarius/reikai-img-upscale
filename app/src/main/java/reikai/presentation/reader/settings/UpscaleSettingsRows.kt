@@ -280,7 +280,8 @@ internal fun ColumnScope.MangaUpscaleSettings(viewModel: ReaderSettingsViewModel
             onClick = {
                 scope.launch {
                     withIOContext {
-                        enhancer.cancelAll(unloadModel = false)
+                        // Only the reader's jobs refill this cache: a download being upscaled carries on.
+                        enhancer.cancelReaderJobs()
                         enhancer.cache.clear()
                     }
                     cacheRefreshTick++
