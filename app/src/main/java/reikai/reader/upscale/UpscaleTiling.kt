@@ -187,7 +187,8 @@ internal fun TileGrid.packInt8(
     }
 }
 
-private inline fun TileGrid.forEachInput(
+/** Each pixel of [region]'s input, row by row; past the image the edge pixel repeats. */
+internal inline fun TileGrid.forEachInput(
     band: IntArray,
     bandY0: Int,
     bandRows: Int,
@@ -222,6 +223,11 @@ internal fun TileGrid.unpackInt8(src: ByteArray, region: TileRegion, outScale: F
     forEachKept(region, { channel((src[it] - outZeroPoint) * outScale) }) { index, _, _, r, g, b ->
         dst[index] = argb(r, g, b)
     }
+
+/** A whole int8 model output as the floats a float model gives, into [dst]. */
+internal fun dequantize(src: ByteArray, scale: Float, zeroPoint: Int, dst: FloatArray) {
+    for (i in src.indices) dst[i] = (src[i] - zeroPoint) * scale
+}
 
 /** Fills [region]'s kept part of RGBA [out] with [rgb]. */
 internal fun TileGrid.fill(region: TileRegion, rgb: Int, out: ByteBuffer) {

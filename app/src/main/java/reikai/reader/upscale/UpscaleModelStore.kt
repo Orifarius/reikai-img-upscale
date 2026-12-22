@@ -207,6 +207,7 @@ class UpscaleModelStore(
             pad = 8,
             scale = 2,
             ioType = UpscaleIoType.FLOAT32,
+            matchColor = true, // Unknown model: its colours may drift.
             isCustom = true,
         )
     }

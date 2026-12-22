@@ -291,7 +291,7 @@ class ImageEnhancer(
     fun getCachedFile(sourceKey: String): File? {
         if (!preferences.enabled.get()) return null
         val (spec, modelFile) = resolveSelectedModel() ?: return null
-        val key = cache.cacheKey(sourceKey, spec.id, modelFile.length())
+        val key = cache.cacheKey(sourceKey, spec.cacheId, modelFile.length())
         return cache.getFile(key)
     }
 
@@ -740,7 +740,7 @@ class ImageEnhancer(
         }
         val (spec, modelFile) = resolved
 
-        val cacheKey = cache.cacheKey(job.key, spec.id, modelFile.length())
+        val cacheKey = cache.cacheKey(job.key, spec.cacheId, modelFile.length())
         cache.getFile(cacheKey)?.let { cachedFile ->
             if (!isCancelled()) {
                 _status.value = Status.Done("Loaded from cache (${spec.displayName})")

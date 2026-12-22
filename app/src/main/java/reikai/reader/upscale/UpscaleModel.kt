@@ -28,10 +28,16 @@ data class UpscaleModelSpec(
     val inZeroPoint: Int = 0,
     val outScale: Float = 1f,
     val outZeroPoint: Int = 0,
+    /** Holds the output to the page's own colours; for a model that shifts them. See [ColorMatch]. */
+    val matchColor: Boolean = false,
     val isCustom: Boolean = false,
 ) {
     val stride: Int
         get() = tileSize - 2 * pad
+
+    /** Names this model's results in the cache: the colour match changes them. */
+    val cacheId: String
+        get() = if (matchColor) "$id+color" else id
 }
 
 /**
@@ -91,6 +97,7 @@ object BuiltInUpscaleModels {
             pad = 8,
             scale = 2,
             ioType = UpscaleIoType.FLOAT32,
+            matchColor = true,
         ),
     )
 

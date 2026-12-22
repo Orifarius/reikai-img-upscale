@@ -26,7 +26,8 @@ import kotlin.math.min
  *   one the caller keeps.
  * - A flat tile (every channel within 2 of the others: gutters, blank bubbles) skips the NPU and is filled
  *   with its midpoint colour, so it can differ from its source by 1 per channel.
- * - One tile's output unpacks on a helper thread while the NPU runs the next.
+ * - One tile's output unpacks on a helper thread while the NPU runs the next. A model with
+ *   [UpscaleModelSpec.matchColor] has its colours corrected there too, see [ColorMatch].
  */
 class LiteRtTensorG5Backend : UpscaleBackend {
 
@@ -45,6 +46,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
     private var tileInputInt8: ByteArray = ByteArray(0)
     private var srcBandPixels: IntArray = IntArray(0)
     private var tileOutArgb: IntArray = IntArray(0)
+    private var tileOutFloat: FloatArray = FloatArray(0)
 
     // Single-thread helper so output tile unpack + Bitmap.setPixels / ByteBuffer scatter overlaps
     // with the next tile's TPU execution without concurrent Bitmap mutations.
@@ -135,6 +137,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
     ): Boolean {
         val spec = loadedSpec?.takeIf { model != null } ?: error("Model not loaded")
         val grid = TileGrid(srcBitmap.width, srcBitmap.height, spec.tileSize, spec.pad, spec.scale)
+        val match = if (spec.matchColor) ColorMatch.of(grid) else null
         val unpack = UnpackPipeline()
         var bandStartOutY = 0
         try {
@@ -147,7 +150,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
                     override fun flat(region: TileRegion, rgb: Int) = unpack.handOff { grid.fill(region, rgb, outRgba) }
 
                     override fun tile(region: TileRegion, band: IntArray, bandY0: Int, bandRows: Int) = infer(
-                        grid, region, band, bandY0, bandRows, unpack,
+                        grid, region, band, bandY0, bandRows, match, unpack,
                         float = { grid.unpackFloat(it, region, outRgba) },
                         int8 = { grid.unpackInt8(it, region, spec.outScale, spec.outZeroPoint, outRgba) },
                     )
@@ -184,6 +187,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
         // One unpack at a time, so the tiles take turns with this scratch.
         val argb = tileOutArgb
         fun TileRegion.set() = outBitmap.setPixels(argb, 0, keepW, outX, outY, keepW, keepH)
+        val match = if (spec.matchColor) ColorMatch.of(grid) else null
         val unpack = UnpackPipeline()
         try {
             val completed = grid.runTiles(
@@ -198,7 +202,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
                     }
 
                     override fun tile(region: TileRegion, band: IntArray, bandY0: Int, bandRows: Int) = infer(
-                        grid, region, band, bandY0, bandRows, unpack,
+                        grid, region, band, bandY0, bandRows, match, unpack,
                         float = {
                             grid.unpackFloat(it, region, argb)
                             region.set()
@@ -221,7 +225,8 @@ class LiteRtTensorG5Backend : UpscaleBackend {
 
     /**
      * Packs [region]'s input, runs the model on it, and hands the output to the unpack thread, which reads
-     * it with [float] or [int8] as the model's output type is.
+     * it with [float] or [int8] as the model's output type is. [match] corrects floats, so an int8 output
+     * becomes them first.
      */
     private fun infer(
         grid: TileGrid,
@@ -229,6 +234,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
         band: IntArray,
         bandY0: Int,
         bandRows: Int,
+        match: ColorMatch?,
         unpack: UnpackPipeline,
         float: (FloatArray) -> Unit,
         int8: (ByteArray) -> Unit,
@@ -237,18 +243,32 @@ class LiteRtTensorG5Backend : UpscaleBackend {
         val spec = loadedSpec ?: error("Model spec not loaded")
         val inBuf = inputBuffers[0]
         val outBuf = outputBuffers[0]
+        // Read now: the band holds the next row by the time the output unpacks.
+        val tone = match?.source(band, bandY0, bandRows, region)
         if (spec.ioType == UpscaleIoType.INT8) {
             grid.packInt8(band, bandY0, bandRows, region, spec.inScale, spec.inZeroPoint, tileInputInt8)
             inBuf.writeInt8(tileInputInt8)
             activeModel.run(inputBuffers, outputBuffers)
             val out = outBuf.readInt8()
-            unpack.handOff { int8(out) }
+            unpack.handOff {
+                if (match != null && tone != null) {
+                    if (tileOutFloat.size != out.size) tileOutFloat = FloatArray(out.size)
+                    dequantize(out, spec.outScale, spec.outZeroPoint, tileOutFloat)
+                    match.apply(tileOutFloat, tone, region)
+                    float(tileOutFloat)
+                } else {
+                    int8(out)
+                }
+            }
         } else {
             grid.packFloat(band, bandY0, bandRows, region, tileInputFloat)
             inBuf.writeFloat(tileInputFloat)
             activeModel.run(inputBuffers, outputBuffers)
             val out = outBuf.readFloat()
-            unpack.handOff { float(out) }
+            unpack.handOff {
+                if (match != null && tone != null) match.apply(out, tone, region)
+                float(out)
+            }
         }
     }
 
@@ -301,6 +321,7 @@ class LiteRtTensorG5Backend : UpscaleBackend {
         loadedSpec = null
         srcBandPixels = IntArray(0)
         tileOutArgb = IntArray(0)
+        tileOutFloat = FloatArray(0)
     }
 
     override fun close() {

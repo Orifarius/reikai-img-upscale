@@ -47,6 +47,9 @@ with tuned settings:
 Any other `.tflite` is imported as a custom model. It has to take one 256 × 256 RGB tile as float32 NHWC in
 0..1 and return the 512 × 512 result the same way.
 
+Real-ESRGAN and custom models shift colours a little, so their output is held to the page's own: local colour
+follows the source, and a grey page stays grey.
+
 ## Installing
 
 Get the APK from [Releases](https://github.com/Orifarius/reikai-img-upscale/releases) (`arm64-v8a` for a Pixel). It is signed with this fork's own key and
