@@ -118,6 +118,10 @@ object ImageUtil {
         }
     }
 
+    // RU: how many times taller than wide the image is; throws when it can't be read
+    fun heightToWidth(imageSource: BufferedSource): Float =
+        openHeader(imageSource).use { it.height.toFloat() / it.width }
+
     /** A decoder that read only the header, unless the format needs the whole file, as JPEG 2000 does. */
     private fun openHeader(imageSource: BufferedSource): ImageDecoder {
         // available() 0 stops the read after the header

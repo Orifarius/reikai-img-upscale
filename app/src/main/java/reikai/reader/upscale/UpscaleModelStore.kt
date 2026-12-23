@@ -123,9 +123,10 @@ class UpscaleModelStore(
     fun listInstalledModels(): List<Pair<UpscaleModelSpec, File>> =
         listModels().mapNotNull { (spec, file) -> file?.let { spec to it } }
 
-    fun resolveModel(id: String): Pair<UpscaleModelSpec, File>? {
+    /** The first of [ids] that is installed, else whatever is. */
+    fun resolveModel(vararg ids: String): Pair<UpscaleModelSpec, File>? {
         val installed = listInstalledModels()
-        return installed.firstOrNull { it.first.id == id } ?: installed.firstOrNull()
+        return ids.firstNotNullOfOrNull { id -> installed.find { it.first.id == id } } ?: installed.firstOrNull()
     }
 
     /**

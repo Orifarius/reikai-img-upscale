@@ -2238,6 +2238,7 @@
     <string name="pref_ai_upscaling_model">Upscaling model</string>
     <string name="pref_ai_upscaling_live_model">Live upscaling model</string>
     <string name="pref_ai_upscaling_download_model">Download upscaling model</string>
+    <string name="pref_ai_upscaling_auto_model_summary">Real-ESRGAN for webtoons, ArtCNN R8F64 for paged manga</string>
     <string name="pref_ai_upscaling_preload">Preload pages ahead</string>
     <string name="pref_ai_upscaling_max_width">Skip images wider than</string>
     <string name="pref_ai_upscaling_unlimited">Unlimited</string>

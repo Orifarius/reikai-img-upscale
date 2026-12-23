@@ -52,7 +52,7 @@ fun rememberUpscaleDownloadItems(visible: Boolean): List<Preference> {
         ),
         Preference.PreferenceItem.ListPreference(
             preference = preferences.downloadModelId,
-            entries = models,
+            entries = mapOf(BuiltInUpscaleModels.AUTO_ID to stringResource(MR.strings.label_auto)) + models,
             title = stringResource(MR.strings.pref_ai_upscaling_download_model),
             subtitleProvider = { value, entries ->
                 entries[value] ?: entries[BuiltInUpscaleModels.DEFAULT_DOWNLOAD_ID] ?: entries.values.firstOrNull().orEmpty()

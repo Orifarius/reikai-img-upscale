@@ -226,6 +226,7 @@ internal fun ColumnScope.MangaUpscaleSettings(viewerFlow: StateFlow<Viewer?>) {
             title = stringResource(MR.strings.pref_ai_upscaling_download_model),
             models = installedModels,
             selectedModelId = selectedDownloadModelId,
+            autoSummary = stringResource(MR.strings.pref_ai_upscaling_auto_model_summary),
             onSelect = { preferences.downloadModelId.set(it) },
             onDeleteCustom = { spec ->
                 scope.launch { withIOContext { modelStore.deleteModel(spec) } }
@@ -306,6 +307,8 @@ private fun UpscaleModelRadioGroup(
     selectedModelId: String,
     onSelect: (String) -> Unit,
     onDeleteCustom: (reikai.reader.upscale.UpscaleModelSpec) -> Unit,
+    /** What the automatic choice does, for a role that has one. */
+    autoSummary: String? = null,
 ) {
     Text(
         text = title,
@@ -318,51 +321,76 @@ private fun UpscaleModelRadioGroup(
             bottom = 2.dp,
         ),
     )
+    val isAuto = autoSummary != null && selectedModelId == BuiltInUpscaleModels.AUTO_ID
     val activeId = models.firstOrNull { it.id == selectedModelId }?.id ?: models.first().id
+    if (autoSummary != null) {
+        UpscaleModelRow(
+            name = stringResource(MR.strings.label_auto),
+            summary = autoSummary,
+            selected = isAuto,
+            onSelect = { onSelect(BuiltInUpscaleModels.AUTO_ID) },
+        )
+    }
     models.forEach { spec ->
-        val selected = spec.id == activeId
-        Row(
+        UpscaleModelRow(
+            name = spec.displayName,
+            summary = spec.subtitle,
+            selected = !isAuto && spec.id == activeId,
+            onSelect = { onSelect(spec.id) },
+            onDelete = { onDeleteCustom(spec) }.takeIf { spec.isCustom },
+        )
+    }
+}
+
+@Composable
+private fun UpscaleModelRow(
+    name: String,
+    summary: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(
+                start = SettingsItemsPaddings.Horizontal - 12.dp,
+                end = MaterialTheme.padding.small,
+                top = 3.dp,
+                bottom = 3.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onSelect,
+        )
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onSelect(spec.id) }
-                .padding(
-                    start = SettingsItemsPaddings.Horizontal - 12.dp,
-                    end = MaterialTheme.padding.small,
-                    top = 3.dp,
-                    bottom = 3.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
+                .weight(1f)
+                .padding(start = 4.dp),
         ) {
-            RadioButton(
-                selected = selected,
-                onClick = { onSelect(spec.id) },
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 4.dp),
-            ) {
-                Text(
-                    text = spec.displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = MaterialSymbols.Rounded.Delete,
+                    contentDescription = stringResource(MR.strings.action_delete),
                 )
-                Text(
-                    text = spec.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (spec.isCustom) {
-                IconButton(onClick = { onDeleteCustom(spec) }) {
-                    Icon(
-                        imageVector = MaterialSymbols.Rounded.Delete,
-                        contentDescription = stringResource(MR.strings.action_delete),
-                    )
-                }
             }
         }
     }

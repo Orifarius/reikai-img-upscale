@@ -15,7 +15,7 @@ internal fun idleEnhancer(): ImageEnhancer {
     val preferences = mockk<UpscalePreferences> {
         every { enabled } returns mockk { every { get() } returns false }
     }
-    return ImageEnhancer(mockk(), mockk(), mockk(), preferences)
+    return ImageEnhancer(mockk(), mockk(), mockk(), preferences, mockk())
 }
 
 internal fun CountDownLatch.awaitOrFail(message: String) =

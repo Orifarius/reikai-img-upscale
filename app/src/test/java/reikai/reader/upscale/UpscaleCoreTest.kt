@@ -70,6 +70,8 @@ class UpscaleCoreTest {
         assertEquals("custom", BuiltInUpscaleModels.afterImport(live, live, setOf("custom", "other"), listOf("custom", "other")))
         // A model the user picked stays.
         assertNull(BuiltInUpscaleModels.afterImport("custom", live, both + "custom", listOf(live)))
+        // So does the automatic choice, which names no model on disk.
+        assertNull(BuiltInUpscaleModels.afterImport(BuiltInUpscaleModels.AUTO_ID, download, both, listOf(download)))
     }
 
     @Test

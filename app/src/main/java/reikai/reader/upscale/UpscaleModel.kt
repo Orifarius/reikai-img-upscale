@@ -51,6 +51,12 @@ object BuiltInUpscaleModels {
     /** Flagship quality default for post-download upscaling (~52 ms/tile, FP16 RGB, 0.00 color drift). */
     const val DEFAULT_DOWNLOAD_ID = "artcnn_r8f64_rgb_x2_half"
 
+    /** Smooths text and line art, which suits webtoons; ArtCNN keeps the screentones of paged manga better. */
+    const val LONG_STRIP_ID = "realesrgan_animevideov3_x2_half"
+
+    /** Not a model but a choice of the download model: [LONG_STRIP_ID] or [DEFAULT_DOWNLOAD_ID], by the chapter. */
+    const val AUTO_ID = "auto"
+
     const val DEFAULT_ID = DEFAULT_LIVE_ID
 
     val ALL: List<UpscaleModelSpec> = listOf(
@@ -88,7 +94,7 @@ object BuiltInUpscaleModels {
             ioType = UpscaleIoType.FLOAT32,
         ),
         UpscaleModelSpec(
-            id = "realesrgan_animevideov3_x2_half",
+            id = LONG_STRIP_ID,
             displayName = "Real-ESRGAN AnimeVideo v3 2x",
             shortTag = "ESRGAN",
             subtitle = "FP16 · ~44 ms/tile · Stronger JPEG smoothing",
@@ -117,11 +123,11 @@ object BuiltInUpscaleModels {
     /**
      * The model a role ([roleDefault] names it) switches to once [imported] are in, from what [installed] holds
      * now; null keeps [selected], which is installed. Several imported at once each go to the role they are
-     * the default of, not all to whichever came last.
+     * the default of, not all to whichever came last. [AUTO_ID] is kept too: it takes what there is.
      */
     fun afterImport(selected: String, roleDefault: String, installed: Set<String>, imported: List<String>): String? =
         when {
-            selected in installed -> null
+            selected == AUTO_ID || selected in installed -> null
             roleDefault in installed -> roleDefault
             else -> imported.firstOrNull { it in installed }
         }

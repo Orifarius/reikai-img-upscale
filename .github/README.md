@@ -44,6 +44,10 @@ with tuned settings:
 | `artcnn-r8f64-rgb-x2_g5_half.tflite` | ArtCNN R8F64 RGB 2× | upscaling on download |
 | `realesrgan-animevideov3-x2_g5_half.tflite` | Real-ESRGAN AnimeVideo v3 2× (stronger JPEG smoothing) | |
 
+The download model can also be **Auto**: Real-ESRGAN for webtoons, ArtCNN R8F64 for paged manga, chosen for each
+chapter. A long strip reading mode set for the series settles it, then the shape of the chapter's pages, then the
+series' tags. When only one of the two models is installed, it takes both.
+
 Any other `.tflite` is imported as a custom model. It has to take one 256 × 256 RGB tile as float32 NHWC in
 0..1 and return the 512 × 512 result the same way.
 

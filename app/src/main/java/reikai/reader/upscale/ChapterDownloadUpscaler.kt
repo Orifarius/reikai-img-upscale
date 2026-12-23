@@ -54,8 +54,6 @@ object ChapterDownloadUpscaler {
             return
         }
 
-        val modelSpec = enhancer.resolveDownloadModel()?.first ?: return
-        val modelTag = modelSpec.shortTag
         val doneStems = readCompletedStems(tmpDir).toMutableSet()
 
         val imageFiles = tmpDir.listFiles().orEmpty()
@@ -71,6 +69,11 @@ object ChapterDownloadUpscaler {
             }
 
         if (imageFiles.isEmpty()) return
+
+        // One model for the whole chapter, so its pages match even when the setting changes meanwhile.
+        val model = enhancer.resolveDownloadModel { enhancer.stripDetector.isLongStrip(download, imageFiles) } ?: return
+        val modelSpec = model.first
+        val modelTag = modelSpec.shortTag
 
         val startedNs = System.nanoTime()
         var upscaledCount = 0
@@ -124,6 +127,7 @@ object ChapterDownloadUpscaler {
                         chapterName = download.chapter.name,
                         pageIndex = idx,
                         totalPages = imageFiles.size,
+                        model = model,
                         streamProvider = { runCatching { file.openInputStream() }.getOrNull() },
                         writeOutput = { ext, writer ->
                             val tmpName = "$stem.$ext.upscale.tmp"

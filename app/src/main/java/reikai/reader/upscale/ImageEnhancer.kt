@@ -44,6 +44,7 @@ class ImageEnhancer(
     val modelStore: UpscaleModelStore,
     val cache: ImageEnhancementCache,
     val preferences: UpscalePreferences,
+    val stripDetector: LongStripDetector,
 ) {
     enum class Priority(val rank: Int) {
         VISIBLE(0),
@@ -128,6 +129,7 @@ class ImageEnhancer(
         val chapterName: String,
         val pageIndex: Int,
         val totalPages: Int,
+        val model: Pair<UpscaleModelSpec, File>,
         val writeOutput: (extension: String, writer: (OutputStream) -> Boolean) -> Boolean,
         val onTileProgress: (doneTiles: Int, totalTiles: Int) -> Unit,
         val deferred: CompletableDeferred<BatchOutputResult?>,
@@ -275,7 +277,7 @@ class ImageEnhancer(
     /** True when the NPU backend and a compiled download model are ready (independent of live reader toggle). */
     fun isReadyForBatchUpscale(): Boolean {
         if (!probeBackend().available) return false
-        return resolveDownloadModel() != null
+        return modelStore.listInstalledModels().isNotEmpty()
     }
 
     fun resolveSelectedModel(): Pair<UpscaleModelSpec, File>? {
@@ -283,9 +285,13 @@ class ImageEnhancer(
         return modelStore.resolveModel(prefId)
     }
 
-    fun resolveDownloadModel(): Pair<UpscaleModelSpec, File>? {
+    /** The model for a downloaded chapter. [isLongStrip] reads its pages, so only the automatic choice asks. */
+    suspend fun resolveDownloadModel(isLongStrip: suspend () -> Boolean): Pair<UpscaleModelSpec, File>? {
         val prefId = preferences.downloadModelId.get()
-        return modelStore.resolveModel(prefId)
+        if (prefId != BuiltInUpscaleModels.AUTO_ID) return modelStore.resolveModel(prefId)
+        val strip = BuiltInUpscaleModels.LONG_STRIP_ID
+        val paged = BuiltInUpscaleModels.DEFAULT_DOWNLOAD_ID
+        return if (isLongStrip()) modelStore.resolveModel(strip, paged) else modelStore.resolveModel(paged, strip)
     }
 
     fun getCachedFile(sourceKey: String): File? {
@@ -304,6 +310,7 @@ class ImageEnhancer(
         chapterName: String,
         pageIndex: Int,
         totalPages: Int,
+        model: Pair<UpscaleModelSpec, File>,
         streamProvider: () -> InputStream?,
         writeOutput: (extension: String, writer: (OutputStream) -> Boolean) -> Boolean,
         onTileProgress: (doneTiles: Int, totalTiles: Int) -> Unit,
@@ -319,6 +326,7 @@ class ImageEnhancer(
             chapterName = chapterName,
             pageIndex = pageIndex,
             totalPages = totalPages,
+            model = model,
             writeOutput = writeOutput,
             onTileProgress = onTileProgress,
             deferred = deferred,
@@ -629,11 +637,7 @@ class ImageEnhancer(
         val isCancelled = { job.cancelled.get() || !job.listener.isStillWanted() }
         if (isCancelled()) return false
 
-        val resolved = resolveDownloadModel() ?: run {
-            batch.deferred.complete(null)
-            return true
-        }
-        val (spec, modelFile) = resolved
+        val (spec, modelFile) = batch.model
         val modelTag = spec.shortTag
 
         val decodeOutcome = decodeSourceBitmap(job.streamProvider)
