@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge // RU
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
@@ -68,6 +69,7 @@ import reikai.domain.download.parallelSourcesFor // RK
 import reikai.domain.manga.MangaPreferences
 import reikai.domain.source.SourceKey
 import reikai.reader.upscale.ChapterDownloadUpscaler // RU
+import reikai.reader.upscale.UpscaleTurns // RU
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.withIOContext
@@ -159,6 +161,8 @@ class Downloader(
             }
         }
     }
+
+    private val upscaleTurns = UpscaleTurns(queueState) // RU
 
     // RK: chapters finished per manga while it stayed queued, read by the download queue's cards.
     val completions = SeriesCompletions()
@@ -278,6 +282,7 @@ class Downloader(
             // cancelable, so a job canceled while waiting still finishes after the one before it.
             withContext(NonCancellable) { previousJob?.join() }
             val owner = coroutineContext.job
+            owner.invokeOnCompletion { upscaleTurns.clear() } // RU: a canceled run's chapters start over in the next
 
             val activeDownloadsFlow = combine(
                 queueState,
@@ -287,6 +292,7 @@ class Downloader(
                     val activeDownloads = queue.asSequence()
                         // Ignore completed downloads, leave them in the queue
                         .filter { it.status.value <= Download.State.DOWNLOADING.value }
+                        .filter { !it.isUpscaling } // RU: its source is done with it
                         .groupBy { it.source }
                         .toList()
                         .take(parallelSourcesFor(parallelCount)) // RK: a restored backup can hold any value
@@ -299,7 +305,8 @@ class Downloader(
                         combine(activeDownloads.map(Download::statusFlow)) { states ->
                             states.contains(Download.State.ERROR)
                         }.filter { it }
-                    activeDownloadsErroredFlow.first()
+                    // RU: or is handed to the upscaler, which frees its source as an error does
+                    merge(activeDownloadsErroredFlow, UpscaleTurns.anyHandedOver(activeDownloads)).first()
                 }
             }
                 .distinctUntilChanged()
@@ -315,6 +322,8 @@ class Downloader(
                         downloadJobs.keys.filter { it !in queue }.forEach { downloadJobs.remove(it)?.cancel() }
                     }
                 }
+
+                launchUpscales(downloadJobs, owner) // RU
 
                 activeDownloadsFlow.collectLatest { activeDownloads ->
                     val activeSources = activeDownloads.map { it.source }
@@ -354,7 +363,8 @@ class Downloader(
                     queue.firstOrNull {
                         it.source == source &&
                             (it.status == Download.State.QUEUE || it.status == Download.State.DOWNLOADING) &&
-                            it !in downloadJobs
+                            it !in downloadJobs &&
+                            !it.isUpscaling // RU
                     }
                 }
                 .filterNotNull()
@@ -397,12 +407,13 @@ class Downloader(
         slots: Semaphore,
         pagesStarted: CompletableDeferred<Unit>,
         owner: Job,
+        step: suspend () -> Unit = { downloadChapter(download, slots, pagesStarted) }, // RU: launchUpscales has its own
     ) = launchIO {
         try {
             // Removed from the queue between being picked and starting
             if (download !in queueState.value) return@launchIO
 
-            downloadChapter(download, slots, pagesStarted)
+            step() // RU
 
             // Remove successful download from queue
             if (download.status == Download.State.DOWNLOADED) {
@@ -420,6 +431,27 @@ class Downloader(
             pagesStarted.complete(Unit)
         }
     }
+
+    // RU -->
+
+    /**
+     * Upscales and saves the chapters whose pages are in, one at a time, beside the source jobs: a source that is
+     * out of chapters to download is stopped, and its last chapter must not stop with it.
+     */
+    private fun CoroutineScope.launchUpscales(downloadJobs: MutableMap<Download, Job>, owner: Job) = launchIO {
+        while (true) {
+            val turn = upscaleTurns.next()
+            downloadJobs[turn.download]?.join() // its download is still ending, and would count the chapter too
+            val job = launchDownloadJob(turn.download, Semaphore(1), CompletableDeferred(), owner, turn.finish)
+            downloadJobs[turn.download] = job // stops it when it leaves the queue
+            job.invokeOnCompletion {
+                turn.download.isUpscaling = false
+                downloadJobs.remove(turn.download, job)
+            }
+            job.join()
+        }
+    }
+    // RU <--
 
     /**
      * Destroys the downloader subscriptions.
@@ -591,8 +623,25 @@ class Downloader(
                 return
             }
 
-            // RU --> Optional post-download NPU upscaling before archiving/renaming
-            ChapterDownloadUpscaler.upscaleDownloadedChapter(context, download, tmpDir, notifier)
+            // RU --> A chapter to upscale waits for its turn (launchUpscales), which leaves its source free
+            if (ChapterDownloadUpscaler.isOn(context)) {
+                upscaleTurns.add(download) { saveChapter(download, mangaDir, chapterDirname, tmpDir) }
+            } else {
+                saveChapter(download, mangaDir, chapterDirname, tmpDir)
+            }
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            logcat(LogPriority.ERROR, error)
+            fail(download, error.message)
+        }
+    }
+
+    /** The end of [downloadChapter], apart from it so that a chapter to upscale can wait in between. */
+    private suspend fun saveChapter(download: Download, mangaDir: UniFile, chapterDirname: String, tmpDir: UniFile) {
+        try {
+            if (download.isUpscaling) {
+                ChapterDownloadUpscaler.upscaleDownloadedChapter(context, download, tmpDir, notifier)
+            }
             // RU <--
 
             createComicInfoFile(

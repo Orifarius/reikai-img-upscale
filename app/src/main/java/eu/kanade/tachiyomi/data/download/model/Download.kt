@@ -57,6 +57,18 @@ data class Download(
             _upscaleProgressFlow.value = value?.coerceIn(0, 100)
         }
 
+    // Its pages are in and it waits to be upscaled, or is: its source no longer counts it.
+    @Transient
+    private val _isUpscalingFlow = MutableStateFlow(false)
+
+    @Transient
+    val isUpscalingFlow = _isUpscalingFlow.asStateFlow()
+    var isUpscaling: Boolean
+        get() = _isUpscalingFlow.value
+        set(value) {
+            _isUpscalingFlow.value = value
+        }
+
     // While a chapter is upscaled, its progress is the upscale's.
     @Transient
     val progressFlow = combine(

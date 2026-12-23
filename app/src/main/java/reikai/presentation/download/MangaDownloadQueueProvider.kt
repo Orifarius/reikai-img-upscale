@@ -97,10 +97,12 @@ private fun snapshotOf(
 ): DownloadQueueSnapshot {
     val active = queue.asSequence()
         .filter { it.status.value <= Download.State.DOWNLOADING.value }
+        .filter { !it.isUpscaling } // RU
         .groupBy { it.source.id }
         .values
         .take(sourceLimit)
         .mapNotNullTo(HashSet()) { it.firstOrNull()?.manga?.id }
+    if (sourceLimit > 0) queue.filter { it.isUpscaling }.mapTo(active) { it.manga.id } // RU: worked on beside them
     return DownloadQueueSnapshot(
         chapters = queue.map { download ->
             QueuedChapter(

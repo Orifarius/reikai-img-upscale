@@ -3,6 +3,7 @@ package reikai.presentation.download
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.data.download.Downloader
 import eu.kanade.tachiyomi.data.download.model.Download
+import eu.kanade.tachiyomi.source.online.HttpSource
 import io.kotest.matchers.shouldBe
 import io.mockk.coVerify
 import io.mockk.every
@@ -22,11 +23,13 @@ class MangaDownloadQueueProviderTest {
 
     private val manga = Manga.create().copy(id = 1L)
 
-    private suspend fun activeSeries(paused: Boolean): Set<Long> {
+    private suspend fun activeSeries(
+        paused: Boolean,
+        queue: List<Download> = listOf(Download(mockk(relaxed = true), manga, Chapter.create())),
+    ): Set<Long> {
         val provider = MangaDownloadQueueProvider(
             downloadManager = mockk<DownloadManager> {
-                every { queueState } returns
-                    MutableStateFlow(listOf(Download(mockk(relaxed = true), manga, Chapter.create())))
+                every { queueState } returns MutableStateFlow(queue)
                 every { isQueueRestored } returns true
                 every { isDownloaderRunning } returns MutableStateFlow(true)
                 every { statusFlow() } returns emptyFlow()
@@ -44,6 +47,18 @@ class MangaDownloadQueueProviderTest {
     @Test
     fun `a running downloader shows its series as downloading`() = runTest {
         activeSeries(paused = false) shouldBe setOf(1L)
+    }
+
+    // RU: as the downloader does, which gives the upscaled chapter's place at the source limit to the next source
+    @Test
+    fun `a series being upscaled shows as downloading beside the next source's`() = runTest {
+        val sources = List(DownloadPreferences(EmittingPreferenceStore()).parallelSourceLimit.get() + 1) { index ->
+            mockk<HttpSource>(relaxed = true) { every { id } returns index.toLong() }
+        }
+        val queue = sources.map { Download(it, manga.copy(id = it.id), Chapter.create()) }
+        queue.first().isUpscaling = true
+
+        activeSeries(paused = false, queue) shouldBe sources.mapTo(mutableSetOf()) { it.id }
     }
 
     /** The novel drain's lanes hold nothing through the same wait, so both read Queued. */

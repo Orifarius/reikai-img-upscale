@@ -24,14 +24,19 @@ import kotlin.coroutines.coroutineContext
 /**
  * Post-download NPU upscaler for downloaded manga/webtoon chapters.
  *
- * Runs inside the downloader's chapter finalization step (right before CBZ archiving or directory
- * rename), streaming each 2x upscaled page directly to disk (zero intermediate ByteBuffer or
- * in-RAM byte array) and reporting live page/tile progress to [DownloadNotifier] and
- * [ImageEnhancer.status].
+ * Runs in the chapter's turn ([UpscaleTurns]), right before CBZ archiving or directory rename,
+ * streaming each 2x upscaled page directly to disk (zero intermediate ByteBuffer or in-RAM byte
+ * array) and reporting live page/tile progress to [DownloadNotifier] and [ImageEnhancer.status].
  */
 object ChapterDownloadUpscaler {
 
     const val UPSCALED_MARKER_FILE = "reikai_upscaled.txt"
+
+    /** Whether a chapter that has downloaded is to be upscaled: turned on, with an NPU and a model for it. */
+    fun isOn(context: Context): Boolean {
+        val enhancer = ImageEnhancer.from(context) ?: return false
+        return enhancer.preferences.onDownload.get() && enhancer.isReadyForBatchUpscale()
+    }
 
     suspend fun upscaleDownloadedChapter(
         context: Context,

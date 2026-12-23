@@ -83,6 +83,7 @@ class DownloadNotifier(
     }
 
     private var lastProgressNotificationTime = 0L
+    private var lastPageNotificationTime = 0L // RU: of a download, not an upscale
 
     /**
      * Called when download progress changes.
@@ -100,6 +101,7 @@ class DownloadNotifier(
         val isComplete = download.downloadedImages == download.pages?.size
         if (!isComplete && now - lastProgressNotificationTime < PROGRESS_NOTIFICATION_INTERVAL_MS) return@withLock
         lastProgressNotificationTime = now
+        lastPageNotificationTime = now // RU
 
         // RK -->
         val hidden = hiddenEntryIds(
@@ -170,6 +172,8 @@ class DownloadNotifier(
         forceUpdate: Boolean = false,
     ) = progressLock.withLock {
         val now = SystemClock.elapsedRealtime()
+        // One notification for both: while pages still arrive it is theirs, or it would flip between the two.
+        if (now - lastPageNotificationTime < PAGES_KEEP_NOTIFICATION_MS) return@withLock
         if (!forceUpdate && now - lastProgressNotificationTime < PROGRESS_NOTIFICATION_INTERVAL_MS) return@withLock
         lastProgressNotificationTime = now
 
@@ -364,3 +368,4 @@ class DownloadNotifier(
 }
 
 private const val PROGRESS_NOTIFICATION_INTERVAL_MS = 500L
+private const val PAGES_KEEP_NOTIFICATION_MS = 3_000L // RU

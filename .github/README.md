@@ -13,7 +13,7 @@ chapter downloads.
   to the preload count. A tall webtoon strip shows its upscaled top while the rest is still working.
 - **Upscaling on download**, optional. Each downloaded page is replaced by its 2× version (WebP, or JPEG past
   16,383 px). The originals are not kept. A page that could not be upscaled stays as it was, and live upscaling
-  can still take it.
+  can still take it. Chapters are upscaled one at a time, in queue order, while the rest go on downloading.
 - **A 512 MB disk cache** of live results, so a page is upscaled once. Strips too big for one file are cached in
   slices.
 - Pages the models cannot take are left as they are: animated, HDR, transparent, or wider than the chosen limit.
