@@ -14,6 +14,8 @@ chapter downloads.
 - **Upscaling on download**, optional. Each downloaded page is replaced by its 2× version (WebP, or JPEG past
   16,383 px). The originals are not kept. A page that could not be upscaled stays as it was, and live upscaling
   can still take it. Chapters are upscaled one at a time, in queue order, while the rest go on downloading.
+- **Auto webtoon mode by page shape.** Reikai's own goes by a series' tags and source. Here a series whose last
+  downloaded chapter was mostly tall pages also opens in long strip. A mode set for the series always wins.
 - **A 512 MB disk cache** of live results, so a page is upscaled once. Strips too big for one file are cached in
   slices.
 - Pages the models cannot take are left as they are: animated, HDR, transparent, or wider than the chosen limit.

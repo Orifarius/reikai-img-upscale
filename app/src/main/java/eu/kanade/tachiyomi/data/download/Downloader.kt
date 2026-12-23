@@ -69,6 +69,7 @@ import reikai.domain.download.parallelSourcesFor // RK
 import reikai.domain.manga.MangaPreferences
 import reikai.domain.source.SourceKey
 import reikai.reader.upscale.ChapterDownloadUpscaler // RU
+import reikai.reader.upscale.LongStripDetector // RU
 import reikai.reader.upscale.UpscaleTurns // RU
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
@@ -639,6 +640,7 @@ class Downloader(
     /** The end of [downloadChapter], apart from it so that a chapter to upscale can wait in between. */
     private suspend fun saveChapter(download: Download, mangaDir: UniFile, chapterDirname: String, tmpDir: UniFile) {
         try {
+            LongStripDetector.from(context)?.measure(download, tmpDir)
             if (download.isUpscaling) {
                 ChapterDownloadUpscaler.upscaleDownloadedChapter(context, download, tmpDir, notifier)
             }

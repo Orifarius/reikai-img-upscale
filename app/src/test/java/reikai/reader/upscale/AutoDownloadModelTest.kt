@@ -24,27 +24,36 @@ class AutoDownloadModelTest {
     // Page shapes are heights to widths, `|`-separated.
     @ParameterizedTest(name = "{0}")
     @CsvSource(
-        "a chosen long strip mode settles it, WEBTOON, 1.4|1.4, false, true",
-        "so does the one with gaps, CONTINUOUS_VERTICAL, 1.4|1.4, false, true",
-        "a short info card before the strips does not matter, DEFAULT, 1.4|17.8|17.8, false, true",
-        "nor do many short pages around a long strip, DEFAULT, 0.6|1.4|1.4|1.5|17.8, false, true",
-        "tall pages are strips even in a paged mode, LEFT_TO_RIGHT, 17.8|17.8, false, true",
-        "manga pages are not, DEFAULT, 1.4|1.5|0.7|1.4, false, false",
-        "one tall page does not make a manga a strip, DEFAULT, 1.4|1.4|1.4|1.4|3.0, false, false",
-        "a strip cut into short pages is known by its tags, DEFAULT, 1.5|1.5|1.5, true, true",
-        "a chosen paged mode beats the tags, RIGHT_TO_LEFT, 1.5|1.5|1.5, true, false",
-        "pages that can't be read leave it to the tags, DEFAULT, , true, true",
+        "a short info card before the strips does not matter, 1.4|17.8|17.8, true",
+        "nor do many short pages around a long strip, 0.6|1.4|1.4|1.5|17.8, true",
+        "manga pages are short, 1.4|1.5|0.7|1.4, false",
+        "one tall page does not make a manga a strip, 1.4|1.4|1.4|1.4|3.0, false",
     )
-    fun `a long strip is told by the chosen mode, the page shapes, then the tags`(
+    fun `a chapter's pages are tall when tall ones make up most of its length`(
+        name: String,
+        shapes: String,
+        expected: Boolean,
+    ) {
+        LongStripDetector.areTall(shapes.split('|').map { it.toFloat() }) shouldBe expected
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(
+        "a chosen long strip mode settles it, WEBTOON, false, false, true",
+        "so does the one with gaps, CONTINUOUS_VERTICAL, false, false, true",
+        "tall pages are strips even in a paged mode, LEFT_TO_RIGHT, true, false, true",
+        "a strip cut into short pages is known by its tags, DEFAULT, false, true, true",
+        "a chosen paged mode beats the tags, RIGHT_TO_LEFT, false, true, false",
+        "nothing says long strip, DEFAULT, false, false, false",
+    )
+    fun `a long strip is told by the chosen mode, the pages, then the tags`(
         name: String,
         mode: ReadingMode,
-        shapes: String?,
+        hasTallPages: Boolean,
         isTagged: Boolean,
         expected: Boolean,
     ) {
-        val pageShapes = shapes.orEmpty().split('|').filter { it.isNotEmpty() }.map { it.toFloat() }
-
-        LongStripDetector.isLongStrip(mode, pageShapes.asSequence(), isTagged) shouldBe expected
+        LongStripDetector.isLongStrip(mode, hasTallPages, isTagged) shouldBe expected
     }
 
     @Test
@@ -52,7 +61,7 @@ class AutoDownloadModelTest {
         val queued = Manga.create().copy(id = 1L)
         val now = queued.copy(viewerFlags = ReadingMode.WEBTOON.flagValue.toLong())
 
-        detector(now).isLongStrip(download(queued), emptyList()) shouldBe true
+        detector(now).isLongStrip(download(queued)) shouldBe true
     }
 
     @Test
@@ -60,7 +69,7 @@ class AutoDownloadModelTest {
         val manga = Manga.create().copy(id = 1L, genre = listOf("Manga"))
         val edited = mockk<EntryCustomInfo>(relaxed = true) { every { genre } returns listOf("Webtoon") }
 
-        detector(manga, edited).isLongStrip(download(manga), emptyList()) shouldBe true
+        detector(manga, edited).isLongStrip(download(manga)) shouldBe true
     }
 
     @ParameterizedTest(name = "long strip {0}, installed {1}: {2}")
@@ -93,6 +102,7 @@ class AutoDownloadModelTest {
     private fun detector(stored: Manga, customInfo: EntryCustomInfo? = null) = LongStripDetector(
         getManga = mockk { coEvery { await(stored.id) } returns stored },
         getEntryCustomInfo = mockk { coEvery { await(any()) } returns customInfo },
+        readerPreferences = mockk(),
     )
 
     private fun download(manga: Manga) =

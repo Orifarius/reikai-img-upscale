@@ -138,6 +138,7 @@ import reikai.presentation.reader.EXTRA_SOURCE_SCOPED
 import reikai.presentation.reader.ReaderLoadState
 import reikai.presentation.reader.ReaderResume
 import reikai.presentation.reader.unloadForReload
+import reikai.reader.upscale.LongStripDetector // RU
 import tachiyomi.core.common.preference.toggle
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.core.common.util.lang.launchUI
@@ -1359,8 +1360,10 @@ class ReaderViewModel(
         // Edited genres win over the source's, so a source that never tags its series type can be
         // fixed by hand in Edit info. They belong to the opened entry, not to its siblings.
         val entries = members.map { if (it.id == manga.id) it.withCustomInfo(customInfo) else it }
-        return defaultReaderType(entries) { memberSources[it.source]?.name }
-            .also { autoWebtoonMemo = memberIds to it }
+        // RU: tags first, then the pages of downloaded chapters, which only ever add a long strip
+        val mode = defaultReaderType(entries) { memberSources[it.source]?.name }
+            ?: LongStripDetector.rememberedMode(entries, readerPreferences)
+        return mode.also { autoWebtoonMemo = memberIds to it }
     }
     // RK <--
 

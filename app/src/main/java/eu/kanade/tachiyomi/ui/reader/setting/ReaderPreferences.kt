@@ -146,6 +146,9 @@ class ReaderPreferences(
     // apps default it on, so an absent key behaves the same on either side.
     val autoWebtoonMode: Preference<Boolean> = preferenceStore.getBoolean("eh_use_auto_webtoon", true)
 
+    // RU: series auto webtoon also takes, by the pages of their last downloaded chapter; see LongStripDetector
+    val longStripSeries: Preference<Set<String>> = preferenceStore.getStringSet("reikai_long_strip_series")
+
     val readerBottomButtons: Preference<Set<String>> =
         preferenceStore.getStringSet("reader_bottom_buttons", ReaderBottomButton.BUTTONS_DEFAULTS)
 

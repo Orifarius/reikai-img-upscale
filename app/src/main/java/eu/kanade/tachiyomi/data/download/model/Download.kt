@@ -69,6 +69,10 @@ data class Download(
             _isUpscalingFlow.value = value
         }
 
+    // Whether its pages are pieces of a long strip, once they are in.
+    @Transient
+    var hasTallPages: Boolean = false
+
     // While a chapter is upscaled, its progress is the upscale's.
     @Transient
     val progressFlow = combine(

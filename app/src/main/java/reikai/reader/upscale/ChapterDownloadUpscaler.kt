@@ -56,14 +56,7 @@ object ChapterDownloadUpscaler {
 
         val doneStems = readCompletedStems(tmpDir).toMutableSet()
 
-        val imageFiles = tmpDir.listFiles().orEmpty()
-            .filter { file ->
-                val name = file.name.orEmpty()
-                file.isFile &&
-                    name !in NON_IMAGE_FILES &&
-                    !name.endsWith(".tmp") &&
-                    ImageUtil.isImage(name) { file.openInputStream() }
-            }
+        val imageFiles = pagesIn(tmpDir)
             .sortedWith { a, b ->
                 a.name.orEmpty().compareToCaseInsensitiveNaturalOrder(b.name.orEmpty())
             }
@@ -71,7 +64,7 @@ object ChapterDownloadUpscaler {
         if (imageFiles.isEmpty()) return
 
         // One model for the whole chapter, so its pages match even when the setting changes meanwhile.
-        val model = enhancer.resolveDownloadModel { enhancer.stripDetector.isLongStrip(download, imageFiles) } ?: return
+        val model = enhancer.resolveDownloadModel { enhancer.stripDetector.isLongStrip(download) } ?: return
         val modelSpec = model.first
         val modelTag = modelSpec.shortTag
 
@@ -206,6 +199,15 @@ object ChapterDownloadUpscaler {
             download.upscaleProgress = null
             notifyScope.cancel()
         }
+    }
+
+    /** The page images in a chapter's folder, in no order. */
+    fun pagesIn(dir: UniFile): List<UniFile> = dir.listFiles().orEmpty().filter { file ->
+        val name = file.name.orEmpty()
+        file.isFile &&
+            name !in NON_IMAGE_FILES &&
+            !name.endsWith(".tmp") &&
+            ImageUtil.isImage(name) { file.openInputStream() }
     }
 
     /** A page file's name without its folder or extension, as [UPSCALED_MARKER_FILE] lists it. */

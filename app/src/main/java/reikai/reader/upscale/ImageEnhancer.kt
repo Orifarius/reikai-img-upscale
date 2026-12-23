@@ -285,7 +285,7 @@ class ImageEnhancer(
         return modelStore.resolveModel(prefId)
     }
 
-    /** The model for a downloaded chapter. [isLongStrip] reads its pages, so only the automatic choice asks. */
+    /** The model for a downloaded chapter; only the automatic choice asks whether it [isLongStrip]. */
     suspend fun resolveDownloadModel(isLongStrip: suspend () -> Boolean): Pair<UpscaleModelSpec, File>? {
         val prefId = preferences.downloadModelId.get()
         if (prefId != BuiltInUpscaleModels.AUTO_ID) return modelStore.resolveModel(prefId)

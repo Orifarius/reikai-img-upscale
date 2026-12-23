@@ -34,6 +34,7 @@ import org.junit.jupiter.api.io.TempDir
 import reikai.domain.manga.MangaPreferences
 import reikai.presentation.recents.EmittingPreferenceStore
 import reikai.reader.upscale.ChapterDownloadUpscaler
+import reikai.reader.upscale.LongStripDetector
 import reikai.util.mockIoDispatcher
 import reikai.util.sourceContacts
 import reikai.util.stubUniFileStatics
@@ -83,7 +84,7 @@ class DownloaderUpscaleTest {
 
     @AfterEach
     fun tearDown() {
-        unmockkObject(ChapterDownloadUpscaler, DiskUtil)
+        unmockkObject(ChapterDownloadUpscaler, LongStripDetector.Companion, DiskUtil)
         unstubUniFileStatics()
         Dispatchers.resetMain()
         unmockkStatic(Dispatchers::class)
@@ -162,6 +163,25 @@ class DownloaderUpscaleTest {
 
         savedChapters() shouldBe 1
         downloader.queueState.value.map { it.chapter.id to it.status } shouldBe listOf(10L to Download.State.ERROR)
+    }
+
+    @Test
+    fun `a chapter's pages are measured though nothing upscales it`() = runTest {
+        val measured = mutableListOf<Pair<Long, List<String?>>>()
+        every { ChapterDownloadUpscaler.isOn(any()) } returns false
+        mockkObject(LongStripDetector.Companion)
+        every { LongStripDetector.from(any()) } returns mockk {
+            every { measure(any(), any()) } answers {
+                val pages = secondArg<UniFile>().listFiles().orEmpty().map { it.name }
+                measured += firstArg<Download>().chapter.id to pages
+            }
+        }
+        val downloader = downloader(10L to 1L)
+        val _ = downloader.start()
+        testScheduler.advanceUntilIdle()
+
+        measured shouldBe listOf(10L to listOf("001.jpg"))
+        savedChapters() shouldBe 1
     }
 
     private fun chapterFolders() = root.walk().filter { it.isDirectory && it.name.startsWith("Ch ") }
