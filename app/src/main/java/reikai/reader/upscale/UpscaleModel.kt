@@ -91,7 +91,7 @@ object BuiltInUpscaleModels {
             id = "realesrgan_animevideov3_x2_half",
             displayName = "Real-ESRGAN AnimeVideo v3 2x",
             shortTag = "ESRGAN",
-            subtitle = "FP16 · ~101 ms/tile · Stronger JPEG smoothing",
+            subtitle = "FP16 · ~44 ms/tile · Stronger JPEG smoothing",
             fileName = "realesrgan-animevideov3-x2_g5_half.tflite",
             tileSize = 256,
             pad = 8,
